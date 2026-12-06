@@ -1,0 +1,114 @@
+﻿.role-view-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.role-view-toolbar-left,
+.role-view-toolbar-right {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.role-view-search-input {
+    width: 260px;
+}
+
+.role-permission-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 0;
+}
+
+.role-permission-group + .role-permission-group {
+    border-top: 1px solid var(--app-line);
+}
+
+.role-permission-group-header {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+/* 摺疊箭頭與沒有子項目時的佔位同寬，群組勾選框才會上下對齊。 */
+.role-permission-toggle,
+.role-permission-toggle-spacer {
+    flex: 0 0 24px;
+    width: 24px;
+    height: 24px;
+}
+
+.role-permission-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--app-muted);
+    cursor: pointer;
+}
+
+.role-permission-toggle:hover {
+    background: var(--app-accent-soft);
+    color: var(--app-accent);
+}
+
+/* 固定兩欄：每列剛好兩張卡片、左右對齊（0.9.139 前是 flex 換行，一列 1～3 個不等）。 */
+.role-permission-cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+    padding-left: 28px;
+}
+
+.role-permission-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 12px;
+    border: 1px solid var(--app-line);
+    border-radius: 8px;
+}
+
+/* 縮排到「（全部）」文字的位置，四個動作看起來屬於這一項。 */
+.role-permission-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    padding-left: 24px;
+}
+
+/* AntDesign 給相鄰勾選框的左邊距會和 gap 疊加，間距交給 gap 統一。 */
+.role-permission-actions ::deep .ant-checkbox-wrapper {
+    margin-inline-start: 0;
+}
+
+@media (max-width: 640px) {
+    .role-permission-cards {
+        grid-template-columns: minmax(0, 1fr);
+        padding-left: 0;
+    }
+}
+
+/* 0.10.26 起：手機寬度時工具列放不下就折到下一列，右半邊（篩選、搜尋）占滿一整列，搜尋框拉長。
+   以前不折行，專案清單在 390 寬多出 343px、其他頁多出 7px，把整頁撐出橫向捲軸。
+   搜尋框與下拉是 AntDesign 渲染的元素，拿不到本元件的 scope 屬性，要從工具列用 ::deep 套。 */
+@media (max-width: 640.98px) {
+    .role-view-toolbar-right {
+        width: 100%;
+    }
+
+    .role-view-toolbar-right ::deep .ant-input,
+    .role-view-toolbar-right ::deep .ant-select {
+        flex: 1 1 160px;
+        min-width: 0;
+    }
+}

@@ -1,0 +1,23 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MyProject.AccessDatas\MyProject.AccessDatas.csproj" />
+    <ProjectReference Include="..\MyProject.Dtos\MyProject.Dtos.csproj" />
+    <ProjectReference Include="..\MyProject.Models\MyProject.Models.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Folder Include="Services\Adapter\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 對應在編譯時產生（Business/Mappers）；執行時不需要它的組件。 -->
+    <PackageReference Include="Riok.Mapperly" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="Newtonsoft.Json" />
+  </ItemGroup>
+
+</Project>

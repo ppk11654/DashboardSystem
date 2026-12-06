@@ -1,0 +1,172 @@
+html, body {
+    font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+}
+
+a {
+    color: var(--app-accent);
+}
+
+.btn-primary {
+    color: #fff;
+    background-color: #1b6ec2;
+    border-color: #1861ac;
+}
+
+.btn:focus, .btn:active:focus {
+  box-shadow: 0 0 0 0.1rem white, 0 0 0 0.25rem var(--app-accent-dim);
+}
+
+.content {
+    padding-top: 1.1rem;
+}
+
+h1:focus {
+    outline: none;
+}
+
+.valid.modified:not([type=checkbox]) {
+    outline: 1px solid #26b050;
+}
+
+.invalid {
+    outline: 1px solid #e50000;
+}
+
+.validation-message {
+    color: #e50000;
+}
+
+.blazor-error-boundary {
+    background: url(data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNTYiIGhlaWdodD0iNDkiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgeG1sbnM6eGxpbms9Imh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiIG92ZXJmbG93PSJoaWRkZW4iPjxkZWZzPjxjbGlwUGF0aCBpZD0iY2xpcDAiPjxyZWN0IHg9IjIzNSIgeT0iNTEiIHdpZHRoPSI1NiIgaGVpZ2h0PSI0OSIvPjwvY2xpcFBhdGg+PC9kZWZzPjxnIGNsaXAtcGF0aD0idXJsKCNjbGlwMCkiIHRyYW5zZm9ybT0idHJhbnNsYXRlKC0yMzUgLTUxKSI+PHBhdGggZD0iTTI2My41MDYgNTFDMjY0LjcxNyA1MSAyNjUuODEzIDUxLjQ4MzcgMjY2LjYwNiA1Mi4yNjU4TDI2Ny4wNTIgNTIuNzk4NyAyNjcuNTM5IDUzLjYyODMgMjkwLjE4NSA5Mi4xODMxIDI5MC41NDUgOTIuNzk1IDI5MC42NTYgOTIuOTk2QzI5MC44NzcgOTMuNTEzIDI5MSA5NC4wODE1IDI5MSA5NC42NzgyIDI5MSA5Ny4wNjUxIDI4OS4wMzggOTkgMjg2LjYxNyA5OUwyNDAuMzgzIDk5QzIzNy45NjMgOTkgMjM2IDk3LjA2NTEgMjM2IDk0LjY3ODIgMjM2IDk0LjM3OTkgMjM2LjAzMSA5NC4wODg2IDIzNi4wODkgOTMuODA3MkwyMzYuMzM4IDkzLjAxNjIgMjM2Ljg1OCA5Mi4xMzE0IDI1OS40NzMgNTMuNjI5NCAyNTkuOTYxIDUyLjc5ODUgMjYwLjQwNyA1Mi4yNjU4QzI2MS4yIDUxLjQ4MzcgMjYyLjI5NiA1MSAyNjMuNTA2IDUxWk0yNjMuNTg2IDY2LjAxODNDMjYwLjczNyA2Ni4wMTgzIDI1OS4zMTMgNjcuMTI0NSAyNTkuMzEzIDY5LjMzNyAyNTkuMzEzIDY5LjYxMDIgMjU5LjMzMiA2OS44NjA4IDI1OS4zNzEgNzAuMDg4N0wyNjEuNzk1IDg0LjAxNjEgMjY1LjM4IDg0LjAxNjEgMjY3LjgyMSA2OS43NDc1QzI2Ny44NiA2OS43MzA5IDI2Ny44NzkgNjkuNTg3NyAyNjcuODc5IDY5LjMxNzkgMjY3Ljg3OSA2Ny4xMTgyIDI2Ni40NDggNjYuMDE4MyAyNjMuNTg2IDY2LjAxODNaTTI2My41NzYgODYuMDU0N0MyNjEuMDQ5IDg2LjA1NDcgMjU5Ljc4NiA4Ny4zMDA1IDI1OS43ODYgODkuNzkyMSAyNTkuNzg2IDkyLjI4MzcgMjYxLjA0OSA5My41Mjk1IDI2My41NzYgOTMuNTI5NSAyNjYuMTE2IDkzLjUyOTUgMjY3LjM4NyA5Mi4yODM3IDI2Ny4zODcgODkuNzkyMSAyNjcuMzg3IDg3LjMwMDUgMjY2LjExNiA4Ni4wNTQ3IDI2My41NzYgODYuMDU0N1oiIGZpbGw9IiNGRkU1MDAiIGZpbGwtcnVsZT0iZXZlbm9kZCIvPjwvZz48L3N2Zz4=) no-repeat 1rem/1.8rem, #b32121;
+    padding: 1rem 1rem 1rem 3.7rem;
+    color: white;
+}
+
+    .blazor-error-boundary::after {
+        content: "發生錯誤。"
+    }
+
+/*
+    載入卡片（0.10.13 起）：index.html 的 #app（WASM 下載與初始化期間）與 Commons/ClientLoadingScreen.razor（外框登入檢查期間）共用。
+    進度條與百分比讀 Blazor 下載時設在 <html> 上的 CSS 變數；外框的那一張（.app-loading-done）一律是滿的。
+    顏色一律用 theme.css 的變數（ThemeConventionTests）。
+*/
+.app-loading {
+    /* 固定鋪滿視窗：放在沒有外框的版面（.page 底下有 60px 的下邊距）時也不會多出捲軸。 */
+    align-items: center;
+    inset: 0;
+    overflow: auto;
+    position: fixed;
+    background:
+        radial-gradient(circle at top left, rgba(var(--app-inner-rgb), 0.35), transparent 34%),
+        radial-gradient(circle at bottom right, rgba(var(--app-glow-rgb), 0.6), transparent 30%),
+        var(--app-page);
+    display: flex;
+    justify-content: center;
+    min-height: 100vh;
+    padding: 2rem 1rem;
+}
+
+.app-loading-card {
+    background: var(--app-card);
+    border: 1px solid var(--app-line);
+    border-radius: 28px;
+    box-shadow: var(--app-shadow);
+    padding: 2.5rem 2rem 2rem;
+    text-align: center;
+    width: min(100%, 420px);
+}
+
+.app-loading-logo {
+    background: var(--app-accent-soft); /* 圖還沒下載完時先顯示淡色方塊，不留破圖框 */
+    border-radius: 22px;
+    display: block;
+    height: 88px;
+    margin: 0 auto 1.1rem;
+    object-fit: cover;
+    width: 88px;
+}
+
+.app-loading-title {
+    color: var(--app-text);
+    font-size: 1.6rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    margin: 0 0 1.4rem;
+}
+
+.app-loading-bar {
+    background: var(--app-accent-soft);
+    border-radius: 999px;
+    height: 8px;
+    overflow: hidden;
+}
+
+.app-loading-bar-fill {
+    background: var(--app-primary-grad);
+    border-radius: 999px;
+    height: 100%;
+    /* 不加寬度動畫（0.10.35 起）：從快取載入時一下子到 100%，接著瀏覽器忙著啟動 .NET，動畫會停在半途（看到 100% 但進度條只到八成）。 */
+    width: var(--blazor-load-percentage, 0%);
+}
+
+.app-loading-done .app-loading-bar-fill {
+    width: 100%;
+}
+
+.app-loading-text {
+    color: var(--app-text);
+    font-size: 0.95rem;
+    font-weight: 600;
+    margin: 0.9rem 0 0;
+}
+
+.app-loading-percent::after {
+    color: var(--app-accent);
+    content: var(--blazor-load-percentage-text, "");
+    font-variant-numeric: tabular-nums;
+}
+
+.app-loading-hint {
+    color: var(--app-muted);
+    font-size: 0.85rem;
+    margin: 0.45rem 0 0;
+}
+
+/* 這個瀏覽器成功啟動過（js/loading-hint.js 加上的 class，0.10.35 起）：不再說「第一次開啟」。 */
+.app-loaded-before .app-loading-hint {
+    display: none;
+}
+
+/* 剛登出（js/loading-hint.js 加上的 class，0.10.35 起）：說「已登出，正在回到登入頁…」，不顯示百分比與「第一次開啟」。 */
+.app-loading-signed-out {
+    color: var(--app-text);
+    display: none;
+    font-size: 0.95rem;
+    font-weight: 600;
+    margin: 0.9rem 0 0;
+}
+
+.app-signed-out .app-loading-signed-out {
+    display: block;
+}
+
+.app-signed-out .app-loading-text,
+.app-signed-out .app-loading-hint {
+    display: none;
+}
+
+/* 啟動失敗時的提示：30 秒後才出現（正常載入早就被取代了）。 */
+.app-loading-stuck {
+    animation: appLoadingStuck 0s linear 30s forwards;
+    color: var(--app-error);
+    font-size: 0.85rem;
+    margin: 0.9rem 0 0;
+    visibility: hidden;
+}
+
+@keyframes appLoadingStuck {
+    to {
+        visibility: visible;
+    }
+}

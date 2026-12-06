@@ -1,0 +1,50 @@
+/* 新版本提示列（0.10.11 起）：位置由 ClientRoutes.razor.css 的 .app-status-bars 決定（畫面底部置中）。色票一律 var(--app-*)。
+   0.10.20 起：說明文字＋實心的「立即更新」＋框線的「稍後」；窄螢幕時文字獨佔一行、按鈕換到下一行。 */
+.app-update-bar {
+    align-items: center;
+    background: var(--app-tint);
+    border: 1px solid var(--app-accent-dim);
+    border-radius: var(--app-radius-control);
+    box-shadow: var(--app-shadow);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.5rem 0.6rem 0.5rem 0.9rem;
+    pointer-events: auto;
+}
+
+.app-update-text {
+    color: var(--app-text);
+    flex: 1 1 14rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+.app-update-apply {
+    background: var(--app-accent);
+    border: 1px solid var(--app-accent);
+    border-radius: var(--app-radius-pill);
+    color: var(--app-on-accent);
+    cursor: pointer;
+    flex-shrink: 0;
+    font-size: 0.85rem;
+    font-weight: 700;
+    padding: 0.25rem 0.9rem;
+}
+
+.app-update-apply:hover,
+.app-update-apply:focus-visible {
+    background: var(--app-accent-dim);
+    border-color: var(--app-accent-dim);
+}
+
+.app-update-later {
+    background: none;
+    border: 1px solid var(--app-line);
+    border-radius: var(--app-radius-pill);
+    color: var(--app-muted);
+    cursor: pointer;
+    flex-shrink: 0;
+    font-size: 0.85rem;
+    padding: 0.25rem 0.8rem;
+}

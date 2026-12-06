@@ -1,0 +1,572 @@
+using System.Linq.Expressions;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using MyProject.AccessDatas;
+using MyProject.AccessDatas.Models;
+using MyProject.Business.Factories;
+using MyProject.Business.Mappers;
+using MyProject.Business.Services.Other;
+using MyProject.Models.AdapterModel;
+using MyProject.Models.Systems;
+using MyProject.Business.Helpers;
+
+namespace MyProject.Business.Services.DataAccess;
+
+/// <summary>
+/// AI 對話紀錄的資料存取（0.9.72 起）：記錄、查詢、明細、清除與自動過期。
+///
+/// 資料表只放可篩選的中繼資料，完整請求與回應一律寫進 <see cref="AiCallLogFileStore"/>。
+/// ⚠️ 內容只供系統管理員查閱；日誌訊息只記作業與 CallId，絕不記內容。
+/// </summary>
+public class AiCallLogService : IAiCallLogRecorder
+{
+    /// <summary>CSV 匯出的筆數上限。</summary>
+    public const int MaxExportRows = 10000;
+
+    /// <summary>
+    /// 內文搜尋一次最多掃描幾筆（0.9.169 起）：內文只在內容檔裡（不建索引，內文不進資料庫），
+    /// 所以逐檔讀取比對；超過時只掃最新的，畫面請使用者縮小範圍。
+    /// </summary>
+    public const int ContentScanLimit = 1000;
+
+    /// <summary>關聯說明的長度上限（超過截斷）。</summary>
+    public const int MaxRelatedInfoLength = 500;
+
+    /// <summary>內容檔的序列化設定（縮排、中文不跳脫；見 <see cref="JsonFileOptions.IndentedRelaxed"/>）。</summary>
+    public static readonly JsonSerializerOptions FileJsonOptions = JsonFileOptions.IndentedRelaxed;
+
+    private readonly IDbContextFactory<BackendDBContext> contextFactory;
+    private readonly AiCallLogFileStore fileStore;
+    private readonly IOptionsMonitor<AiCallLogSettings> settings;
+
+    public ILogger<AiCallLogService> Logger { get; }
+
+    // ⚠️ 只能有一個建構式：DataAccessServiceLifetimeTests 用 GetConstructors().Single()。
+    public AiCallLogService(
+        IDbContextFactory<BackendDBContext> contextFactory,
+        ILogger<AiCallLogService> logger,
+        AiCallLogFileStore fileStore,
+        IOptionsMonitor<AiCallLogSettings> settings)
+    {
+        this.contextFactory = contextFactory;
+        Logger = logger;
+        this.fileStore = fileStore;
+        this.settings = settings;
+    }
+
+    public bool IsEnabled => settings.CurrentValue.Enabled;
+
+    public int RetentionDays => settings.CurrentValue.RetentionDays;
+
+    /// <summary>
+    /// 記錄一次已送出的 AI 呼叫：先寫內容檔，再建資料列；資料列建不起來就把檔刪掉。
+    /// ⚠️ 全程吞例外。
+    /// </summary>
+    public async Task RecordAsync(AiCallLogEntry entry)
+    {
+        if (IsEnabled == false)
+        {
+            return;
+        }
+
+        try
+        {
+            var json = JsonSerializer.Serialize(entry, FileJsonOptions);
+            var contentFile = await fileStore.WriteAsync(entry.OccurredAt, entry.CallId, json);
+
+            var item = new AiCallLog
+            {
+                CallId = entry.CallId,
+                OccurredAt = entry.OccurredAt,
+                Operation = entry.Operation,
+                Provider = entry.Provider,
+                Model = entry.Model,
+                Account = entry.Account,
+                UserId = entry.UserId,
+                Success = entry.Success,
+                FailureReason = entry.FailureReason,
+                HttpStatus = entry.HttpStatus,
+                FinishReason = string.IsNullOrEmpty(entry.FinishReason) ? null : entry.FinishReason,
+                ElapsedMilliseconds = entry.ElapsedMilliseconds,
+                RequestCharacters = entry.RequestBody.Length,
+                ResponseCharacters = entry.ResponseText.Length,
+                RelatedInfo = TrimRelatedInfo(entry.RelatedInfo),
+                ConversationId = entry.ConversationId,
+                RunId = entry.RunId,
+                ContentFile = contentFile,
+            };
+
+            try
+            {
+                await using var context = await contextFactory.CreateDbContextAsync();
+                await context.AiCallLog.AddAsync(item);
+                await context.SaveChangesAsync();
+            }
+            catch (Exception)
+            {
+                // 資料列沒建起來，剛才那個檔就是孤兒 —— 一律清掉。
+                fileStore.Delete(contentFile);
+                throw;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Failed to record AI call log. Operation={Operation}, CallId={CallId}", entry.Operation, entry.CallId);
+        }
+    }
+
+    public async Task<DataRequestResult<AiCallLogAdapterModel>> GetAsync(AiCallLogQuery query)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync();
+
+        DataRequestResult<AiCallLogAdapterModel> result = new();
+        var dataSource = ApplyFilters(context.AiCallLog.AsNoTracking(), query);
+
+        IOrderedQueryable<AiCallLog>? sorted = null;
+
+        if (string.IsNullOrWhiteSpace(query.SortField) == false)
+        {
+            if (query.SortField == nameof(AiCallLogAdapterModel.OccurredAt))
+            {
+                sorted = dataSource.SortWithIdTieBreak(x => x.OccurredAt, x => x.Id, query.SortDescending);
+            }
+            else if (query.SortField == nameof(AiCallLogAdapterModel.ElapsedMilliseconds))
+            {
+                sorted = dataSource.SortWithIdTieBreak(x => x.ElapsedMilliseconds, x => x.Id, query.SortDescending);
+            }
+            else if (query.SortField == nameof(AiCallLogAdapterModel.RequestCharacters))
+            {
+                sorted = dataSource.SortWithIdTieBreak(x => x.RequestCharacters, x => x.Id, query.SortDescending);
+            }
+        }
+
+        // Skip/Take 之前一定要有 OrderBy，否則 SQLite 不保證回傳順序，分頁會重複或漏資料。
+        dataSource = sorted ?? dataSource.OrderByDescending(x => x.OccurredAt).ThenByDescending(x => x.Id);
+
+        result.Count = await dataSource.CountAsync();
+        var records = await dataSource
+            .Skip((query.CurrentPage - 1) * query.PageSize)
+            .Take(query.PageSize)
+            .ToListAsync();
+
+        result.Result = LogMappers.ToModels(records);
+        return result;
+    }
+
+    /// <summary>兩個下拉的可選值，只列出資料庫中實際出現過的。</summary>
+    public async Task<AiCallLogFilterOptions> GetFilterOptionsAsync()
+    {
+        await using var context = await contextFactory.CreateDbContextAsync();
+        var dataSource = context.AiCallLog.AsNoTracking();
+
+        return new AiCallLogFilterOptions
+        {
+            Operations = await dataSource.Select(x => x.Operation).Distinct().OrderBy(x => x).ToListAsync(),
+            Models = await dataSource.Select(x => x.Model).Distinct().OrderBy(x => x).ToListAsync(),
+        };
+    }
+
+    /// <summary>以呼叫識別碼找紀錄 Id（Token 用量頁「查看對話」的深連結用）。</summary>
+    public async Task<int?> FindIdByCallIdAsync(Guid callId)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync();
+        return await context.AiCallLog.AsNoTracking()
+            .Where(x => x.CallId == callId)
+            .Select(x => (int?)x.Id)
+            .FirstOrDefaultAsync();
+    }
+
+    public async Task<bool> ExistsAsync(Guid callId)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync();
+        return await context.AiCallLog.AsNoTracking().AnyAsync(x => x.CallId == callId);
+    }
+
+    /// <summary>只讀資料列（0.9.160 起，系統管理助理刪除前取作業名稱寫稽核用）：不讀內容檔。找不到回 null。</summary>
+    public async Task<AiCallLogAdapterModel?> GetByIdAsync(int id)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync();
+        var item = await context.AiCallLog.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id);
+        return item is null ? null : LogMappers.ToModel(item);
+    }
+
+    /// <summary>明細：資料列、內容檔、解析後的訊息、對應用量與同一對話的其他紀錄。找不到回 null。</summary>
+    public async Task<AiCallLogDetail?> GetDetailAsync(int id)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync();
+        var item = await context.AiCallLog.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id);
+        if (item is null)
+        {
+            return null;
+        }
+
+        var content = Deserialize(await fileStore.ReadAsync(item.ContentFile), item.CallId);
+
+        var usage = await context.TokenUsageLog.AsNoTracking()
+            .Where(x => x.CallId == item.CallId)
+            .OrderBy(x => x.Id)
+            .FirstOrDefaultAsync();
+
+        List<AiCallLog> conversation = [];
+        if (item.ConversationId is { } conversationId)
+        {
+            conversation = await context.AiCallLog.AsNoTracking()
+                .Where(x => x.ConversationId == conversationId)
+                .OrderBy(x => x.OccurredAt)
+                .ThenBy(x => x.Id)
+                .ToListAsync();
+        }
+
+        // 同一次執行（0.9.142 起）：Agent 的工具呼叫迴圈會有多筆。只有一筆時畫面不列。
+        List<AiCallLog> run = [];
+        if (item.RunId is { } runId)
+        {
+            run = await context.AiCallLog.AsNoTracking()
+                .Where(x => x.RunId == runId)
+                .OrderBy(x => x.OccurredAt)
+                .ThenBy(x => x.Id)
+                .ToListAsync();
+        }
+
+        return new AiCallLogDetail
+        {
+            Item = LogMappers.ToModel(item),
+            Content = content,
+            Messages = AiCallLogMessages.Parse(content?.RequestBody),
+            Usage = usage is null ? null : LogMappers.ToModel(usage),
+            Conversation = LogMappers.ToModels(conversation),
+            Run = LogMappers.ToModels(run),
+        };
+    }
+
+    /// <summary>
+    /// 內文搜尋（0.9.169 起）：在現有篩選結果裡，依送出時間由新到舊取最多 <paramref name="scanLimit"/> 筆，逐一讀內容檔比對
+    /// <see cref="AiCallLogQuery.ContentKeyword"/>（不分大小寫）。比對畫面看得到的文字：每則送出的訊息與 AI 回答；
+    /// 請求解析不出訊息時改比對原始請求；呼叫失敗而沒有回答時改比對原始回應（錯誤 body）。內容檔不存在的略過。
+    /// ⚠️ 不建索引：內文只准存在內容檔（速查表 §6.7），也不可因此寫進日誌。
+    /// 內容檔可能數 MB：一律 <c>ConfigureAwait(false)</c>，解析不佔畫面連線的執行緒；離開頁面時以 <paramref name="cancellationToken"/> 停止。
+    /// </summary>
+    public async Task<AiCallLogContentSearchResult> FindContentMatchesAsync(
+        AiCallLogQuery query, int scanLimit = ContentScanLimit, CancellationToken cancellationToken = default)
+    {
+        var keyword = query.ContentKeyword?.Trim() ?? string.Empty;
+        if (keyword.Length == 0)
+        {
+            return new AiCallLogContentSearchResult();
+        }
+
+        List<(int Id, Guid CallId, string? ContentFile)> candidates;
+        var context = await contextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            var rows = await ApplyFilters(context.AiCallLog.AsNoTracking(), query)
+                .OrderByDescending(x => x.OccurredAt).ThenByDescending(x => x.Id)
+                .Take(scanLimit + 1)
+                .Select(x => new { x.Id, x.CallId, x.ContentFile })
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+            candidates = rows.Select(x => (x.Id, x.CallId, x.ContentFile)).ToList();
+        }
+
+        var truncated = candidates.Count > scanLimit;
+        var ids = new List<int>();
+        var toScan = candidates.Take(scanLimit).ToList();
+        foreach (var candidate in toScan)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var content = Deserialize(await fileStore.ReadAsync(candidate.ContentFile).ConfigureAwait(false), candidate.CallId);
+            if (content is not null && ContentContains(content, keyword))
+            {
+                ids.Add(candidate.Id);
+            }
+        }
+
+        return new AiCallLogContentSearchResult { Ids = ids, Scanned = toScan.Count, Truncated = truncated };
+    }
+
+    /// <summary>
+    /// 合併匯出 PDF 的資料（0.9.169 起）：依送出時間由舊到新，帶出訊息、回應文字與對應用量。
+    /// 內容檔不存在的仍列入（<see cref="AiCallLogExportItem.ContentMissing"/>），PDF 上註明。
+    /// </summary>
+    public async Task<List<AiCallLogExportItem>> GetExportItemsAsync(IReadOnlyCollection<int> ids)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync();
+        var rows = await context.AiCallLog.AsNoTracking()
+            .Where(x => ids.Contains(x.Id))
+            .OrderBy(x => x.OccurredAt).ThenBy(x => x.Id)
+            .ToListAsync();
+
+        var callIds = rows.Select(x => (Guid?)x.CallId).ToList();
+        var usages = (await context.TokenUsageLog.AsNoTracking()
+                .Where(x => callIds.Contains(x.CallId))
+                .OrderBy(x => x.Id)
+                .ToListAsync())
+            .GroupBy(x => x.CallId!.Value)
+            .ToDictionary(x => x.Key, x => x.First());
+
+        var items = new List<AiCallLogExportItem>(rows.Count);
+        foreach (var row in rows)
+        {
+            var content = Deserialize(await fileStore.ReadAsync(row.ContentFile), row.CallId);
+            items.Add(new AiCallLogExportItem
+            {
+                Item = LogMappers.ToModel(row),
+                Messages = content is null ? [] : AiCallLogMessages.Parse(content.RequestBody) ?? [],
+                ResponseText = content?.ResponseText ?? string.Empty,
+                Usage = usages.TryGetValue(row.CallId, out var usage) ? LogMappers.ToModel(usage) : null,
+                ContentMissing = content is null,
+            });
+        }
+
+        return items;
+    }
+
+    /// <summary>內容檔原文（下載 JSON 用）。檔案不存在時回 null。</summary>
+    public async Task<string?> ReadContentFileAsync(int id)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync();
+        var contentFile = await context.AiCallLog.AsNoTracking()
+            .Where(x => x.Id == id)
+            .Select(x => x.ContentFile)
+            .FirstOrDefaultAsync();
+        return await fileStore.ReadAsync(contentFile);
+    }
+
+    public async Task<VerifyRecordResult> DeleteAsync(int id)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync();
+        Logger.LogInformation("Deleting AI call log. CallLogId={CallLogId}", id);
+
+        try
+        {
+            var item = await context.AiCallLog.FirstOrDefaultAsync(x => x.Id == id);
+            if (item is null)
+            {
+                return VerifyRecordResultFactory.NotFound("找不到要刪除的對話紀錄。");
+            }
+
+            var contentFile = item.ContentFile;
+            context.AiCallLog.Remove(item);
+            await context.SaveChangesAsync();
+
+            fileStore.Delete(contentFile);
+            return VerifyRecordResultFactory.Build(true);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to delete AI call log. CallLogId={CallLogId}", id);
+            return VerifyRecordResultFactory.Error("刪除對話紀錄失敗。", ex);
+        }
+    }
+
+    public async Task<VerifyRecordResult> ClearAllAsync()
+    {
+        await using var context = await contextFactory.CreateDbContextAsync();
+        Logger.LogInformation("Clearing all AI call logs.");
+
+        try
+        {
+            var removed = await context.AiCallLog.ExecuteDeleteAsync();
+            fileStore.DeleteAll();
+
+            Logger.LogInformation("Cleared all AI call logs. Rows={Rows}", removed);
+            return VerifyRecordResultFactory.Build(true, $"已清空 {removed} 筆紀錄。");
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to clear AI call logs.");
+            return VerifyRecordResultFactory.Error("清空對話紀錄失敗。", ex);
+        }
+    }
+
+    /// <summary>刪除指定日期（不含當日）之前的紀錄，連同內容檔一起。</summary>
+    public async Task<VerifyRecordResult> PurgeBeforeAsync(DateTime beforeDate)
+    {
+        var (success, removed) = await PurgeCoreAsync(beforeDate.Date);
+        if (success == false)
+        {
+            return VerifyRecordResultFactory.Build(false, "清除對話紀錄失敗。");
+        }
+
+        return removed == 0
+            ? VerifyRecordResultFactory.Build(true, "沒有符合條件的紀錄。")
+            : VerifyRecordResultFactory.Build(true, $"已清除 {removed} 筆紀錄。");
+    }
+
+    /// <summary>
+    /// 自動過期：刪除超過 <c>RetentionDays</c> 的紀錄與內容檔，並清掉門檻月份之前的整個月份目錄（孤兒檔）。
+    /// 停用記錄時照樣執行 —— 停用的意思是「不再記」，已存在的內容仍必須過期。
+    /// </summary>
+    /// <returns>刪除的資料列數；失敗回 null。</returns>
+    public Task<int?> PurgeExpiredAsync() => PurgeExpiredAsync(DateTime.Now);
+
+    /// <summary>同 <see cref="PurgeExpiredAsync()"/>，由呼叫端提供「現在」（本地時間）—— 排程作業傳入 TimeProvider 的時間，測試才控制得了。</summary>
+    public Task<int?> PurgeExpiredAsync(DateTime nowLocal) => PurgeOlderThanAsync(ExpiryThreshold(nowLocal));
+
+    /// <summary>
+    /// 刪除早於 <paramref name="threshold"/>（本地時間）的紀錄與內容檔，並清掉門檻月份之前的月份目錄：
+    /// 自動過期與「資料保留與清理」頁的「自訂清除」共用（0.9.134 起）。
+    /// </summary>
+    /// <returns>刪除的資料列數；失敗回 null。</returns>
+    public async Task<int?> PurgeOlderThanAsync(DateTime threshold)
+    {
+        var (success, removed) = await PurgeCoreAsync(threshold);
+        if (success)
+        {
+            fileStore.DeleteMonthsBefore(threshold);
+        }
+
+        return success ? removed : null;
+    }
+
+    /// <summary>自動過期的門檻：今天往前 <c>RetentionDays</c> 天的 0 點（本地時間）。</summary>
+    public DateTime ExpiryThreshold(DateTime nowLocal) => nowLocal.Date.AddDays(-RetentionDays);
+
+    /// <summary>
+    /// 清理條件：手動清除、自動過期與 <see cref="GetRetentionStatsAsync"/> 共用，
+    /// 「資料保留與清理」頁的「下次會清掉幾筆」才會等於實際刪掉的筆數。
+    /// </summary>
+    private static Expression<Func<AiCallLog, bool>> OlderThan(DateTime threshold)
+        => x => x.OccurredAt < threshold;
+
+    /// <summary>筆數、最舊一筆與自動過期會刪掉的筆數（保留天數至少 1 天，一定會自動清理）。</summary>
+    public Task<RetentionStats> GetRetentionStatsAsync(DateTime nowLocal)
+        => GetRetentionStatsBeforeAsync(ExpiryThreshold(nowLocal));
+
+    /// <summary>筆數、最舊一筆與早於 <paramref name="threshold"/>（本地時間）的筆數 —— 「自訂清除」的預覽也用它。</summary>
+    public async Task<RetentionStats> GetRetentionStatsBeforeAsync(DateTime threshold)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync();
+        return await RetentionQueries.StatsAsync(context.AiCallLog, x => (DateTime?)x.OccurredAt, OlderThan(threshold));
+    }
+
+    private async Task<(bool Success, int Removed)> PurgeCoreAsync(DateTime threshold)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync();
+        Logger.LogInformation("Purging AI call logs before {Threshold}.", threshold);
+
+        try
+        {
+            // 先刪資料列再刪檔（RetentionQueries.DeleteRowsThenFilesAsync）。
+            if (await RetentionQueries.DeleteRowsThenFilesAsync(
+                    context.AiCallLog.Where(OlderThan(threshold)), x => x.ContentFile, fileStore.Delete) is not { } removed)
+            {
+                return (true, 0);
+            }
+
+            Logger.LogInformation("Purged AI call logs. Rows={Rows}", removed);
+            return (true, removed);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to purge AI call logs.");
+            return (false, 0);
+        }
+    }
+
+    private AiCallLogEntry? Deserialize(string? json, Guid callId)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<AiCallLogEntry>(json, FileJsonOptions);
+        }
+        catch (JsonException ex)
+        {
+            Logger.LogWarning(ex, "Failed to parse AI call log file. CallId={CallId}", callId);
+            return null;
+        }
+    }
+
+    private static bool ContentContains(AiCallLogEntry content, string keyword)
+    {
+        // 請求：解析得出訊息就只比對訊息內文（JSON 欄位名稱不算）；解析不出來（不認得的格式）就比對原始請求，免得整段漏掉。
+        var messages = AiCallLogMessages.Parse(content.RequestBody);
+        if (messages is null)
+        {
+            if (content.RequestBody?.Contains(keyword, StringComparison.OrdinalIgnoreCase) == true)
+            {
+                return true;
+            }
+        }
+        else if (messages.Any(message => message.Content.Contains(keyword, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        // 回應：有回答文字就比對它；只有失敗時才退回原始回應（錯誤 body）。
+        // 成功但只有工具呼叫的回應沒有回答文字，不比對原始 JSON，否則搜 function 這類字幾乎每筆都中。
+        if (string.IsNullOrEmpty(content.ResponseText) == false)
+        {
+            return content.ResponseText.Contains(keyword, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return content.Success == false && content.ResponseBody?.Contains(keyword, StringComparison.OrdinalIgnoreCase) == true;
+    }
+
+    private static string? TrimRelatedInfo(string? relatedInfo)
+    {
+        if (string.IsNullOrWhiteSpace(relatedInfo))
+        {
+            return null;
+        }
+
+        var trimmed = relatedInfo.Trim();
+        return trimmed.Length <= MaxRelatedInfoLength ? trimmed : trimmed[..MaxRelatedInfoLength];
+    }
+
+    private static IQueryable<AiCallLog> ApplyFilters(IQueryable<AiCallLog> source, AiCallLogQuery query)
+    {
+        if (query.StartDate.HasValue)
+        {
+            var start = query.StartDate.Value.Date;
+            source = source.Where(x => x.OccurredAt >= start);
+        }
+
+        if (query.EndDate.HasValue)
+        {
+            // 結束日以「當日整天」為準，否則使用者選了今天卻查不到今天的資料。
+            var endExclusive = query.EndDate.Value.Date.AddDays(1);
+            source = source.Where(x => x.OccurredAt < endExclusive);
+        }
+
+        if (string.IsNullOrWhiteSpace(query.Operation) == false)
+        {
+            source = source.Where(x => x.Operation == query.Operation);
+        }
+
+        if (string.IsNullOrWhiteSpace(query.Account) == false)
+        {
+            source = source.Where(x => x.Account != null && x.Account.Contains(query.Account));
+        }
+
+        if (query.Success.HasValue)
+        {
+            var success = query.Success.Value;
+            source = source.Where(x => x.Success == success);
+        }
+
+        if (string.IsNullOrWhiteSpace(query.Model) == false)
+        {
+            source = source.Where(x => x.Model == query.Model);
+        }
+
+        if (string.IsNullOrWhiteSpace(query.Keyword) == false)
+        {
+            source = source.Where(x => x.RelatedInfo != null && x.RelatedInfo.Contains(query.Keyword));
+        }
+
+        if (query.Ids is { } ids)
+        {
+            source = source.Where(x => ids.Contains(x.Id));
+        }
+
+        return source;
+    }
+}

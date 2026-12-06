@@ -1,0 +1,17 @@
+﻿/* ⚠️ 0.10.27 起按鈕外觀（28×28、無框，與 CrudActionButton 相同）一律寫在 wwwroot/theme.css。
+   這裡寫 .toolbar-icon-button 套不到：CSS 隔離的 scope 屬性只加在這個元件自己輸出的元素上，
+   AntDesign <Button> 輸出的 <button> 沒有（0.10.26 以前這裡寫的 36×36 從來沒生效，畫面是 56×32 加框線）。
+   ActionButtonStyleConventionTests 守門。下面的 label 是這個元件自己輸出的 <span>，所以套得到。 */
+
+/* 視覺隱藏但保留給螢幕閱讀器，與 CrudActionButton 一致 */
+.toolbar-icon-button-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}

@@ -1,0 +1,89 @@
+@using MyProject.Models.Systems
+
+@*
+    「舊版巡檢報告」視窗（0.9.161 起；0.10.39 起從「系統巡檢報告」頁打開，資料走 api/v1/system-reports/legacy）：
+    0.9.161～0.10.38 的 AI 定時巡檢產出的報告，全體管理員都看得到，依保留天數自然過期。
+    尺寸寫在 MyProject.Web.Client/Commons/OverlayStyles.razor 的 .admin-patrol-report-modal（Modal 外框渲染在元件 DOM 之外，見速查 §6.4）；
+    窗內內容的樣式在本元件的 .razor.css。純唯讀，Esc 直接關閉。
+*@
+<Modal Title="舊版巡檢報告"
+       Class="admin-patrol-report-modal"
+       @bind-Visible="@visible"
+       Keyboard="true"
+       Footer="null">
+    <div class="admin-patrol-report-body">
+        <div class="admin-patrol-report-hint">
+            0.10.39 以前由 AI 判讀的每日巡檢報告；之後改由「系統巡檢報告」取代，不再產生新的舊版報告。
+            舊報告保存 @retentionDays 天後自動刪除。
+        </div>
+        @if (isLoading)
+        {
+            <div class="admin-patrol-report-empty"><Spin Tip="讀取中…" /></div>
+        }
+        else if (reports.Count == 0)
+        {
+            <div class="admin-patrol-report-empty">沒有舊版巡檢報告（都已過期，或系統升級前沒有產生過）。</div>
+        }
+        else
+        {
+            <div class="admin-patrol-report-layout">
+                <ul class="admin-patrol-report-list">
+                    @foreach (var item in reports)
+                    {
+                        var current = item.ReportId == SelectedReportId;
+                        <li>
+                            <button type="button"
+                                    class="@(current ? "admin-patrol-report-item admin-patrol-report-item-current" : "admin-patrol-report-item")"
+                                    @onclick="@(async () => await SelectAsync(item.ReportId))">
+                                <span class="admin-patrol-report-item-title">
+                                    @item.CreatedAt.ToString("yyyy/MM/dd HH:mm")
+                                    <Tag Color="@StatusColor(item.Status)">@item.Status</Tag>
+                                </span>
+                                <span class="admin-patrol-report-item-meta">@TriggerText(item)</span>
+                                @if (string.IsNullOrEmpty(item.AttentionSections) == false)
+                                {
+                                    <span class="admin-patrol-report-item-meta">需注意：@item.AttentionSections</span>
+                                }
+                            </button>
+                        </li>
+                    }
+                </ul>
+                <div class="admin-patrol-report-detail">
+                    @if (detail is null)
+                    {
+                        <div class="admin-patrol-report-empty">請從左側選一份報告。</div>
+                    }
+                    else
+                    {
+                        <div class="admin-patrol-report-meta">
+                            @detail.Summary.CreatedAt.ToString("yyyy/MM/dd HH:mm")
+                            <Tag Color="@StatusColor(detail.Summary.Status)">@detail.Summary.Status</Tag>
+                            @TriggerText(detail.Summary)
+                            @if (string.IsNullOrEmpty(detail.Summary.ModelName) == false)
+                            {
+                                <span>・模型：@detail.Summary.ModelName</span>
+                            }
+                        </div>
+                        @if (detail.Summary.IsTruncated)
+                        {
+                            <div class="alert alert-warning" role="alert">AI 的回應達到長度上限被截斷，這份報告可能不完整。</div>
+                        }
+                        @if (detail.Markdown is null)
+                        {
+                            <div class="alert alert-warning" role="alert">找不到這份報告的內容檔（可能已被刪除或搬移）。</div>
+                        }
+                        else if (detailHtml is null)
+                        {
+                            <div class="alert alert-warning" role="alert">報告內容異常龐大，已中止顯示。</div>
+                        }
+                        else
+                        {
+                            @* AI 產出屬不可信輸入（工具回傳的日誌、例外、帳號資料可能含使用者輸入），只能經 AiMarkdownRenderer.ToSafeHtml 之後用 MarkupString。 *@
+                            <div class="admin-patrol-report-markdown">@((MarkupString)detailHtml)</div>
+                        }
+                    }
+                </div>
+            </div>
+        }
+    </div>
+</Modal>

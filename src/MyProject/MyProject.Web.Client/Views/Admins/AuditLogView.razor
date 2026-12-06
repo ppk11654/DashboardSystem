@@ -1,0 +1,221 @@
+﻿@using MyProject.Models.Systems
+
+@* 權限判定完成前不渲染任何內容，否則沒有權限的人會先看到頁面框架（PageAuthorizationTests 守門）。 *@
+@if (!isAccessChecked)
+{
+}
+else if (string.IsNullOrEmpty(RoleMessage) == false)
+{
+    <div class="alert alert-danger" role="alert">
+        @RoleMessage
+    </div>
+}
+else
+{
+    <div>
+        <div class="audit-log-toolbar">
+            <div class="audit-log-toolbar-left">
+                <DatePicker TValue="DateTime?" @bind-Value="startTime"
+                            ShowTime="@true" Format="yyyy-MM-dd HH:mm:ss"
+                            Placeholder="@("發生時間（起）")" Style="width: 190px;" />
+                <span class="audit-log-range-separator">～</span>
+                <DatePicker TValue="DateTime?" @bind-Value="endTime"
+                            ShowTime="@true" Format="yyyy-MM-dd HH:mm:ss"
+                            Placeholder="@("發生時間（迄）")" Style="width: 190px;" />
+
+                @*
+                    動作清單取自資料庫的 DISTINCT，不寫死：代碼雖已集中在 AuditActions，但資料庫裡還有舊版本寫入、
+                    之後改名或移除的代碼，只列常數會查不到這些舊紀錄。
+                *@
+                <Select TItem="string" TItemValue="string" @bind-Value="selectedAction" Style="width: 190px;">
+                    <SelectOption TItemValue="string" TItem="string" Value="@("")" Label="動作：不限" />
+                    @foreach (var action in actionOptions)
+                    {
+                        <SelectOption TItemValue="string" TItem="string" Value="@action" Label="@action" />
+                    }
+                </Select>
+
+                <Select TItem="string" TItemValue="string" @bind-Value="selectedSuccess" Style="width: 130px;">
+                    <SelectOption TItemValue="string" TItem="string" Value="@("")" Label="結果：不限" />
+                    <SelectOption TItemValue="string" TItem="string" Value="@("true")" Label="成功" />
+                    <SelectOption TItemValue="string" TItem="string" Value="@("false")" Label="失敗" />
+                </Select>
+
+                @* 目標類型＋目標識別是精確比對（0.9.173 起）：查某一筆資料的歷程時，關鍵字查 12 會混到 112。 *@
+                <Select TItem="string" TItemValue="string" @bind-Value="selectedTargetType" Style="width: 170px;">
+                    <SelectOption TItemValue="string" TItem="string" Value="@("")" Label="目標類型：不限" />
+                    @foreach (var targetType in targetTypeOptions)
+                    {
+                        <SelectOption TItemValue="string" TItem="string" Value="@targetType" Label="@targetType" />
+                    }
+                </Select>
+                <Input class="audit-log-target-id-input" @bind-Value="targetIdFilter" Placeholder="目標識別（精確）" />
+
+                <Input class="audit-log-account-input" @bind-Value="accountFilter" Placeholder="操作者帳號" />
+                <Input class="audit-log-ip-input" @bind-Value="ipFilter" Placeholder="來源 IP" />
+                <Input class="audit-log-search-input" @bind-Value="keyword" Placeholder="關鍵字（動作／目標／摘要／IP）" />
+            </div>
+            <div class="audit-log-toolbar-right">
+                <ToolbarIconButton Title="查詢" Icon="search"
+                                   OnClick="@(async () => await OnSearchAsync())" />
+                <ToolbarIconButton Title="重新整理" Icon="refresh"
+                                   OnClick="@(async () => await OnRefreshAsync())" />
+                <ToolbarIconButton Title="匯出目前查詢結果（CSV）" Icon="file_download"
+                                   Disabled="@(_total == 0)"
+                                   OnClick="@(async () => await OnExportAsync())" />
+                @*
+                    圖示用 classic Material Icons 世代的名稱。Icon 打錯只會渲染成破圖方塊，
+                    而且沒有任何守門測試會抓到（MenuIconTests 只管 Menu.json），改動時請目視確認。
+                *@
+                <ToolbarIconButton Title="@($"清除超過保留天數的紀錄（異動 {PurgeDays} 天、瀏覽 {BrowsingPurgeDays} 天）")" Icon="history"
+                                   OnClick="@(async () => await OnPurgeAsync())" />
+                <ToolbarIconButton Title="清空全部紀錄" Icon="delete_forever"
+                                   OnClick="@(async () => await OnClearAllAsync())" />
+                <ToolbarIconButton Title="驗證完整性（檢查有沒有被改、被刪）" Icon="verified_user"
+                                   Disabled="@isVerifying"
+                                   OnClick="@(async () => await OnVerifyAsync())" />
+            </div>
+        </div>
+
+        <div class="alert alert-info audit-log-alert" role="alert">
+            本頁記錄「誰、何時、對什麼、做了什麼、結果如何」，涵蓋登入、使用者與角色異動、權限拒絕等事件。
+            時間以<strong>伺服器本地時區</strong>顯示（資料庫存的是 UTC）。
+            清除與清空動作本身也會留下一筆紀錄。
+            @* 記錄範圍的兩個開關（0.9.174 起，預設都關）：看不到換頁、搜尋紀錄或修改差異時，先從這裡知道原因。 *@
+            @if (ScopeNotice is { } notice)
+            {
+                <br />
+                @notice
+            }
+        </div>
+
+        <div class="audit-log-table-wrap">
+            <Table @ref="table"
+                   TItem="AuditLogAdapterModel"
+                   ScrollX="970"
+                   Class="audit-log-table"
+                   RemoteDataSource="true"
+                   DataSource="@auditLogAdapterModels"
+                   Loading="@isLoading"
+                   Size="TableSize.Small"
+                   OnChange="OnTableChange"
+                   @bind-PageIndex="_pageIndex"
+                   @bind-PageSize="_pageSize"
+                   @bind-Total="_total">
+                <ColumnDefinitions>
+                    @*
+                        DataIndex 必須是實體欄位名 OccurredAt（不是顯示用的本地時間），
+                        TableSortHelper.ResolveSortFieldName 會讀它、服務端才對得上。
+                        本地時間與 UTC 單調同序，排序結果一致。
+                    *@
+                    <Column TData="DateTime" DataIndex="@nameof(AuditLogAdapterModel.OccurredAt)"
+                            Title="發生時間" Width="165" Sortable DefaultSortOrder="SortDirection.Descending">
+                        @context.OccurredAt.ToString("yyyy-MM-dd HH:mm:ss")
+                    </Column>
+                    <Column TData="bool" Title="結果" Width="80">
+                        <Tag Color="@(context.Success ? "green" : "red")">@(context.Success ? "成功" : "失敗")</Tag>
+                    </Column>
+                    <Column TData="string" Title="動作" Width="150" Ellipsis>
+                        <Tag Color="@GetActionColor(context.ActionCategory)">@context.Action</Tag>
+                    </Column>
+                    <Column TData="string" Title="操作者" Width="130" Ellipsis>@ActorText(context)</Column>
+                    <Column TData="string" Title="來源 IP" Width="130" Ellipsis>@(context.ClientIp ?? "—")</Column>
+                    <Column TData="string" Title="目標" Width="150" Ellipsis>@TargetText(context)</Column>
+                    <Column TData="string" Title="摘要" Width="105" Ellipsis>@(context.Detail ?? "—")</Column>
+                    <ActionColumn Title="操作" Width="60" Fixed="ColumnFixPlacement.Right">
+                        <Space>
+                            <SpaceItem>
+                                <CrudActionButton Title="查看" Icon="visibility"
+                                                  OnClick="@(() => OnViewAsync(@context))" />
+                            </SpaceItem>
+                        </Space>
+                    </ActionColumn>
+                </ColumnDefinitions>
+            </Table>
+        </div>
+
+        @*
+            明細窗：清單放不下的欄位（完整摘要、UTC 原值、操作者 Id）都在這裡。
+            尺寸寫在 MyProject.Web.Client/Commons/OverlayStyles.razor 的全域 style（.audit-log-modal），
+            刻意不設 Width —— 那邊是 !important，兩邊都寫只會讓下一個人改錯地方（見速查 §6.4）。
+            純唯讀、不含 EditForm，所以 Esc 直接交給 Modal 的 Keyboard 處理（見速查 §6.3）。
+        *@
+        <Modal Title="稽核明細"
+               Class="audit-log-modal"
+               @bind-Visible="@detailVisible"
+               Keyboard="true"
+               Footer="null"
+               OnCancel="@(() => detailVisible = false)">
+            @if (detailItem is not null)
+            {
+                <dl class="audit-log-detail-list">
+                    <div><dt>發生時間（本地）</dt><dd>@detailItem.OccurredAt.ToString("yyyy-MM-dd HH:mm:ss")</dd></div>
+                    @*
+                        UTC 原值一併列出：跨時區協查、或要與日誌檔的時間戳對照時會用到。
+                        0.10.4 起（WASM）由伺服器換算好帶來：瀏覽器的時區不一定與伺服器相同。
+                    *@
+                    <div><dt>發生時間（UTC）</dt><dd>@detailUtc.ToString("yyyy-MM-dd HH:mm:ss")</dd></div>
+                    <div>
+                        <dt>結果</dt>
+                        <dd><Tag Color="@(detailItem.Success ? "green" : "red")">@(detailItem.Success ? "成功" : "失敗")</Tag></dd>
+                    </div>
+                    <div><dt>動作代碼</dt><dd>@detailItem.Action</dd></div>
+                    <div><dt>操作者</dt><dd>@ActorText(detailItem)</dd></div>
+                    <div><dt>來源 IP</dt><dd>@(detailItem.ClientIp ?? "—")</dd></div>
+                    <div><dt>目標類型</dt><dd>@(detailItem.TargetType ?? "—")</dd></div>
+                    <div><dt>目標識別</dt><dd>@(detailItem.TargetId ?? "—")</dd></div>
+                    @* 防竄改簽章（0.9.175 起）：升級前的舊紀錄沒有簽章，不納入「驗證完整性」。 *@
+                    <div><dt>簽章</dt><dd>@detailSignature</dd></div>
+                </dl>
+
+                <h3 class="audit-log-detail-title">摘要</h3>
+                <pre class="audit-log-detail-text">@(string.IsNullOrWhiteSpace(detailItem.Detail) ? "（無）" : detailItem.Detail)</pre>
+
+                @*
+                    詳細內容（0.9.131 起）：修改前後差異、完整查詢條件。存在 AuditContentPath 底下的檔案，開窗時才讀。
+                *@
+                @if (detailItem.ContentFile is not null)
+                {
+                    <h3 class="audit-log-detail-title">詳細內容</h3>
+                    <pre class="audit-log-detail-text audit-log-detail-content">@(isContentLoading ? "讀取中…" : detailContent)</pre>
+                }
+            }
+        </Modal>
+
+        @*
+            完整性驗證結果（0.9.175 起）。尺寸共用 .audit-log-modal（OverlayStyles.razor）；純唯讀，Esc 直接關閉。
+        *@
+        <Modal Title="稽核紀錄完整性驗證"
+               Class="audit-log-modal"
+               @bind-Visible="@verifyVisible"
+               Keyboard="true"
+               Footer="null"
+               OnCancel="@(() => verifyVisible = false)">
+            @if (isVerifying)
+            {
+                <p>驗證中，紀錄多時需要一點時間…</p>
+            }
+            else if (verifyReport is { } report)
+            {
+                <p>
+                    <Tag Color="@(report.HasIssues ? "red" : "green")">@(report.HasIssues ? "發現問題" : "全部正確")</Tag>
+                    @report.Summary
+                </p>
+                @if (report.HasIssues)
+                {
+                    <h3 class="audit-log-detail-title">問題清單@(report.IssueCount > report.Issues.Count ? $"（列出前 {report.Issues.Count} 個，共 {report.IssueCount} 個）" : string.Empty)</h3>
+                    <ul class="audit-log-verify-issues">
+                        @foreach (var issue in report.Issues)
+                        {
+                            <li>@issue.Message</li>
+                        }
+                    </ul>
+                }
+                <p class="audit-log-verify-note">
+                    這裡只比對、不更新檢查點；每天 03:30 的排程「稽核紀錄完整性檢查」發現問題時會通知全體管理員並寄信。
+                    「金鑰不同」是金鑰遺失或換主機沒帶金鑰造成的，只能確認序號連續、無法驗證內容，不算問題。
+                </p>
+            }
+        </Modal>
+    </div>
+}

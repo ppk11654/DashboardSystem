@@ -1,0 +1,17 @@
+﻿/* ⚠️ 0.10.27 起按鈕外觀（28×28、無框、滑鼠移上的淡色底、危險色、停用）一律寫在 wwwroot/theme.css。
+   這裡寫 .crud-action-button 套不到：CSS 隔離的 scope 屬性只加在這個元件自己輸出的元素上，
+   AntDesign <Button> 輸出的 <button> 沒有（0.10.26 以前這裡寫的 28×28 透明框從來沒生效，畫面是 56×32 加框線）。
+   ActionButtonStyleConventionTests 守門。下面的 label 是這個元件自己輸出的 <span>，所以套得到。 */
+
+/* 視覺隱藏，只給螢幕閱讀器；純圖示按鈕沒有它就沒有可讀名稱。 */
+.crud-action-button-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
