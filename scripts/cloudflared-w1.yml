@@ -1,0 +1,9 @@
+tunnel: myproject
+
+ingress:
+  # 範例：將 jkstage.cc 導向本地的 90 埠 ([dashnoard.jkstage.cc](http://dashnoard.jkstage.cc/))
+  - hostname: dashnoard.jkstage.cc
+    service: http://127.0.0.1:90
+
+  # 最後一行必須是 404
+  - service: http_status:404
