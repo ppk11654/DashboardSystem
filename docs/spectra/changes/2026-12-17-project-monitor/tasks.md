@@ -50,7 +50,7 @@
 - [x] 8.4 [after: 8.3] 實作 `/project-setup` 的 `ProjectSetupPage.razor` 清單與新增、檢視、編輯、確認刪除操作；verification: 元件測試確認操作呼叫正確 API、成功後刷新資料、驗證錯誤不顯示成功訊息（spec: Maintain monitored project settings）
 - [x] 8.5 [after: 8.3] 依 `Use saved project settings for monitoring` 將監控清單、共用資料庫摘要與偵測服務改為讀取已啟用且未刪除的持久化設定，設定新增、更新、停用或刪除後下一次偵測反映最新目標；verification: `ProjectSetupApiTests.SavedSettings_ShouldDriveMonitorListUntilDeleted` 覆蓋新增／更新、停用及刪除後 `GetProjectsAsync` 反映目前可監控目標（spec: Monitored project list；spec: Use saved project settings for monitoring）
 - [x] 8.6 [after: 8.4] 依 `Link setup from the monitor page and menu hierarchy` 將「專案監控設定」入口放在 `/project-monitor` 並將 `/project-setup` 登記在「專案管理」選單，完成管理員頁面權限、HelpTopics、固定七段操作說明、新手指南與 WASM API 相依注入註冊；verification: 選單／權限／HelpTopics／使用手冊檢查、`ProjectMonitorPresentationTests` 頁面入口及 `ProjectSetupContractTests.ClientProgram_ShouldRegisterProjectSetupApi` 通過（spec: Navigate to project setup from project monitor；spec: Administrator-only project setup）
-- [ ] 8.7 [after: 8.5, 8.6] 更新專案監控變更的 changelog 並依建置內容異動將 `appsettings.json` patch 加 1；verification: 版本為 `0.10.56` 且各次 patch 變更均記於 changelog、文件為 UTF-8 BOM 且 `pwsh ./scripts/Invoke-QualityGate.ps1` 通過
+- [x] 8.7 [after: 8.5, 8.6] 更新專案監控變更的 changelog 並依建置內容異動將 `appsettings.json` patch 加 1；verification: 版本為 `0.10.56` 且各次 patch 變更均記於 changelog、文件為 UTF-8 BOM 且 `pwsh ./scripts/Invoke-QualityGate.ps1` 通過
 
 ## 9. 所有者驗收
 
