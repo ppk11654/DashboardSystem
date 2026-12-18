@@ -74,8 +74,8 @@ if ($efMajor -and $efToolMatch.Success -and [int]$efToolMatch.Groups['major'].Va
 # artifacts（發佈輸出，可達上百 MB）、.gstack、PublishProfiles（本機發佈設定）都是開發機上的產物，不屬於範本。
 $excludedDirectories = @(".git", "bin", "obj", ".vs", ".playwright-cli", "output", "artifacts", ".gstack", "PublishProfiles")
 $excludedFilePatterns = @("*.user", "*.suo")
-# 個人的 Claude Code 權限設定；以「上層目錄\檔名」比對，避免誤排除其他同名檔案。
-$excludedRelativeFiles = @(".claude\settings.local.json")
+# 個人設定與本機 Cloudflare tunnel 啟動檔（含 tunnel token）；以「上層目錄\檔名」比對，避免複刻進新專案。
+$excludedRelativeFiles = @(".claude\settings.local.json", "scripts\cloudflared-w1.bat")
 
 # 與 Copy-TreeExcluding 同一組規則，改以 repo 相對路徑判斷；供來源檢查找出「被 git 忽略、卻會被複製」的檔案。
 function Test-ExcludedRelativePath {
@@ -590,7 +590,7 @@ if (Test-Path -LiteralPath $migrationsDirectory) {
 
 # 這些測試寫死了腳手架的舊 migration 名稱（驗證腳手架自己的升級路徑），重建後在新專案必定失效。
 # 新增這類測試時請獨立成檔並加進這份清單，否則衍生專案一複刻就有測試失敗（ScaffoldScriptConventionTests 守門）。
-$starterMigrationTests = @("AccountRoleUniqueIndexMigrationTests.cs", "AgentPagesDataCleanupMigrationTests.cs", "CategoryTeamUniqueIndexMigrationTests.cs", "TeamTreeMigrationTests.cs")
+$starterMigrationTests = @("AccountRoleUniqueIndexMigrationTests.cs", "AgentPagesDataCleanupMigrationTests.cs", "CategoryTeamUniqueIndexMigrationTests.cs", "ProjectSetupMigrationTests.cs", "TeamTreeMigrationTests.cs")
 foreach ($testFile in $starterMigrationTests) {
     $starterMigrationTest = Join-Path $projectRoot "$ProjectName.Tests/$testFile"
     if (Test-Path -LiteralPath $starterMigrationTest) {

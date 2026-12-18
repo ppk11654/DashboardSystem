@@ -32,6 +32,7 @@ public sealed class AdminOnlyPermissionTests
         MagicObjectHelper.角色_資料保留與清理,
         MagicObjectHelper.角色_系統巡檢報告,
         MagicObjectHelper.角色_公告管理,
+        MagicObjectHelper.角色_專案監控設定,
         MagicObjectHelper.角色_AI提示詞,
         MagicObjectHelper.角色_系統管理,
         MagicObjectHelper.角色_帳號與權限,

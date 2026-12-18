@@ -419,3 +419,6 @@ FodyWeavers.xsd
 *.msm
 *.msp
 .gstack/
+
+# Spectra app data
+.spectra/

@@ -178,7 +178,7 @@ public sealed class OptimisticConcurrencyTests
             .ToList();
 
         Assert.Equal(
-            new[] { nameof(Category), nameof(MyUser), nameof(Project), nameof(RoleView), nameof(Team) },
+            new[] { nameof(Category), nameof(MyUser), nameof(Project), nameof(ProjectSetup), nameof(RoleView), nameof(Team) },
             stamped.Select(x => x.ClrType.Name).Order().ToArray());
         Assert.All(stamped, entityType =>
             Assert.True(entityType.FindProperty(nameof(IConcurrencyStamped.ConcurrencyStamp))!.IsConcurrencyToken,

@@ -38,6 +38,7 @@ public sealed class SidebarMenuService
         [33] = MagicObjectHelper.角色_系統例外紀錄,
         [62] = MagicObjectHelper.角色_資料庫用量,
         [69] = MagicObjectHelper.角色_寄信紀錄,
+        [71] = MagicObjectHelper.角色_專案監控儀表板,
         [7] = MagicObjectHelper.角色_AI管理,
         [39] = MagicObjectHelper.角色_AI提示詞,
         [66] = MagicObjectHelper.角色_AI對話紀錄,
@@ -54,6 +55,7 @@ public sealed class SidebarMenuService
         [5] = MagicObjectHelper.角色_資料定義,
         [51] = MagicObjectHelper.角色_分類清單,
         [52] = MagicObjectHelper.角色_團隊清單,
+        [102] = MagicObjectHelper.角色_專案監控設定,
         [4] = MagicObjectHelper.角色_登出,
     };
 

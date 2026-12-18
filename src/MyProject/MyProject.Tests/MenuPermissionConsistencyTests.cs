@@ -57,6 +57,7 @@ public sealed class MenuPermissionConsistencyTests
         "BackupView.razor.cs",
         "DataRetentionView.razor.cs",
         "AnnouncementView.razor.cs",
+        "ProjectSetupViewView.razor.cs",
         "PromptTemplateView.razor.cs",
         "AdminAssistantView.razor.cs",
         "SystemReportView.razor.cs",

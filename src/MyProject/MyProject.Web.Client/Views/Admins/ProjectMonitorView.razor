@@ -1,0 +1,283 @@
+@using MyProject.Dtos.Admins
+@using MyProject.Share.Helpers
+@using MyProject.Web.Client.Api
+
+@* 權限判定完成前不渲染任何內容，否則沒有權限的人會先看到頁面框架（PageAuthorizationTests 守門）。 *@
+@if (!isAccessChecked)
+{
+}
+else if (!string.IsNullOrWhiteSpace(roleMessage))
+{
+    <div class="alert alert-danger" role="alert">
+        @roleMessage
+    </div>
+}
+else if (dto is null && isDetecting)
+{
+    <div class="project-monitor-loading">正在偵測專案狀態…</div>
+}
+else if (dto is null && !string.IsNullOrWhiteSpace(detectError))
+{
+    <div class="alert alert-danger" role="alert">
+        偵測專案狀態失敗：@detectError
+    </div>
+}
+else if (dto is null)
+{
+    <div class="alert alert-warning" role="alert">
+        未取得任何監控結果，請按「重新整理」再試一次。
+    </div>
+}
+else
+{
+    var summary = ProjectMonitorPresentation.Summarize(dto.Items);
+    var serverSummaries = ProjectMonitorPresentation.SummarizeServers(dto.Items);
+    var visibleItems = ProjectMonitorPresentation.Filter(dto.Items, selectedEnvironment, searchTerm);
+    var environmentGroups = visibleItems
+        .GroupBy(item => item.Env, StringComparer.OrdinalIgnoreCase)
+        .OrderBy(group => EnvironmentOrder(group.Key))
+        .ThenBy(group => group.Key, StringComparer.OrdinalIgnoreCase);
+
+    <div class="project-monitor-page">
+        <div class="project-monitor-header">
+            <div class="project-monitor-title">
+                <h1>所有專案一覽</h1>
+                <span class="project-monitor-live-badge"><span class="project-monitor-dot is-ok"></span>即時偵測</span>
+            </div>
+            <div class="project-monitor-header-actions">
+                <a class="project-monitor-setup-link" href="/project-setup">專案監控設定</a>
+                <p class="project-monitor-checked-at">偵測時間 <strong>@dto.DetectedAtLocal.ToString("HH:mm:ss")</strong></p>
+                <Button Type="@ButtonType.Primary" Icon="refresh" Class="project-monitor-refresh" Loading="@isDetecting" OnClick="DetectAsync">
+                    重新偵測
+                </Button>
+            </div>
+        </div>
+
+        <div class="project-monitor-notice" role="note">
+            以下網站與資料庫狀態為本次即時偵測結果；排程監控尚未設定，會以未設定標示。
+        </div>
+
+        <section class="project-monitor-summary" aria-label="監控摘要">
+            <article class="project-monitor-stat" data-stat="projects">
+                <strong class="project-monitor-stat-number">@summary.ProjectCount</strong>
+                <span class="project-monitor-stat-label">監控專案</span>
+                <span class="project-monitor-stat-detail">Production @dto.Items.Count(x => x.Env.Equals("production", StringComparison.OrdinalIgnoreCase)) · Staging @dto.Items.Count(x => x.Env.Equals("staging", StringComparison.OrdinalIgnoreCase))</span>
+            </article>
+            <article class="project-monitor-stat" data-stat="websites">
+                <strong class="project-monitor-stat-number">@summary.WebsiteNormalCount <small>/ @summary.ProjectCount</small></strong>
+                <span class="project-monitor-stat-label"><span class="project-monitor-dot is-ok"></span>網站偵測正常</span>
+                <span class="project-monitor-stat-detail">平均回應 @summary.WebsiteAverageResponseTimeMs ms</span>
+            </article>
+            <article class="project-monitor-stat" data-stat="databases">
+                <strong class="project-monitor-stat-number">@summary.DatabaseNormalCount <small>/ @summary.ProjectCount</small></strong>
+                <span class="project-monitor-stat-label"><span class="project-monitor-dot @(summary.DatabaseNormalCount == summary.ProjectCount ? "is-ok" : "is-bad")"></span>資料庫連線正常</span>
+                <span class="project-monitor-stat-detail">@string.Join(" · ", dto.Items.GroupBy(x => x.DbType).Select(group => $"{group.Key} {group.Count()}"))</span>
+            </article>
+            <article class="project-monitor-stat" data-stat="schedules">
+                <strong class="project-monitor-stat-number">@summary.ConfiguredScheduleCount <small>/ @summary.ProjectCount</small></strong>
+                <span class="project-monitor-stat-label"><span class="project-monitor-dot is-unknown"></span>排程已設定</span>
+                <span class="project-monitor-stat-detail">預留中，待補排程清單</span>
+            </article>
+        </section>
+
+        <section class="project-monitor-infra" aria-label="共用資料庫伺服器">
+            <strong>共用伺服器</strong>
+            @foreach (var server in serverSummaries)
+            {
+                <span class="project-monitor-server"><code>@server.Server</code> · @server.ProjectCount 個專案</span>
+            }
+        </section>
+
+        <div class="project-monitor-controls">
+            <div class="project-monitor-filters" role="group" aria-label="依環境篩選">
+                <button type="button" data-filter="all" aria-pressed="@(selectedEnvironment == "all")" @onclick='() => SelectEnvironment("all")'>全部</button>
+                @foreach (var environment in dto.Items.Select(x => x.Env).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(EnvironmentOrder).ThenBy(x => x, StringComparer.OrdinalIgnoreCase))
+                {
+                    <button type="button" data-filter="@environment" aria-pressed="@(selectedEnvironment.Equals(environment, StringComparison.OrdinalIgnoreCase))" @onclick="() => SelectEnvironment(environment)">@EnvironmentLabel(environment)</button>
+                }
+            </div>
+            <label class="project-monitor-search">
+                <span class="material-icons" aria-hidden="true">search</span>
+                <input id="project-monitor-search" type="search" value="@searchTerm" @oninput="OnSearchInput" placeholder="搜尋專案、資料庫、伺服器…" />
+            </label>
+            <div class="project-monitor-legend" aria-label="狀態圖例">
+                <span><span class="project-monitor-dot is-ok"></span>正常</span>
+                <span><span class="project-monitor-dot is-bad"></span>異常</span>
+                <span><span class="project-monitor-dot is-unknown"></span>未設定</span>
+            </div>
+        </div>
+
+        <div class="project-monitor-sections">
+            @foreach (var group in environmentGroups)
+            {
+                <section class="project-monitor-environment">
+                    <header class="project-monitor-environment-header">
+                        <h2>@EnvironmentLabel(group.Key)</h2>
+                        <span>@group.Count() 個專案</span>
+                    </header>
+                    <div class="project-monitor-grid">
+                        @foreach (var item in group)
+                        {
+                            <article class="project-monitor-card" data-project="@item.Name">
+                                <header class="project-monitor-card-header">
+                                    <div>
+                                        <h3>@item.Name</h3>
+                                        <p>@item.Client</p>
+                                    </div>
+                                    <span class="project-monitor-environment-badge @EnvironmentClass(item.Env)">@item.Env</span>
+                                </header>
+
+                                <div class="project-monitor-rows">
+                                    <div class="project-monitor-row">
+                                        <span class="project-monitor-row-icon material-icons" aria-hidden="true">language</span>
+                                        <div class="project-monitor-row-main">
+                                            <strong>網站</strong>
+                                            <a href="@item.Url" target="_blank" rel="noopener noreferrer" title="@item.Url">@DisplayAddress(item.Url)</a>
+                                        </div>
+                                        <span class="project-monitor-status @(item.WebIsNormal ? "is-ok" : "is-bad") project-monitor-website-status">
+                                            <span>@(item.WebIsNormal ? "● 正常" : "● 異常")</span>
+                                            <small>@item.WebResponseTimeMs ms</small>
+                                        </span>
+                                        <a class="project-monitor-external material-icons" href="@item.Url" target="_blank" rel="noopener noreferrer" aria-label="開啟 @item.Name 網站">open_in_new</a>
+                                    </div>
+                                    <div class="project-monitor-row">
+                                        <span class="project-monitor-row-icon material-icons" aria-hidden="true">database</span>
+                                        <div class="project-monitor-row-main">
+                                            <strong>資料庫 · @item.DbType</strong>
+                                            <span><code>@item.Db</code> <small>＠ @item.Server</small></span>
+                                        </div>
+                                        <span class="project-monitor-status @(item.DbIsNormal ? "is-ok" : "is-bad") project-monitor-database-status">
+                                            <span>@(item.DbIsNormal ? "● 正常" : "● 異常")</span>
+                                            <small>@item.DbResponseTimeMs ms</small>
+                                        </span>
+                                    </div>
+                                    <div class="project-monitor-row">
+                                        <span class="project-monitor-row-icon material-icons" aria-hidden="true">schedule</span>
+                                        <div class="project-monitor-row-main">
+                                            <strong>排程</strong>
+                                            <span class="project-monitor-muted">預留 — 待補排程清單</span>
+                                        </div>
+                                        <span class="project-monitor-status is-unknown project-monitor-schedule">
+                                            <span>● 未設定</span>
+                                            <small>之後補上</small>
+                                        </span>
+                                    </div>
+                                </div>
+                            </article>
+                        }
+                    </div>
+                </section>
+            }
+        </div>
+
+        @if (visibleItems.Count == 0)
+        {
+            <p class="project-monitor-empty" role="status">找不到符合的專案，請調整環境或搜尋條件。</p>
+        }
+
+        <footer class="project-monitor-footer">
+            資料庫只顯示伺服器與資料庫名稱，不顯示連線帳號與密碼。網站連結可直接開啟對應登入頁；排程監控尚未設定。
+        </footer>
+    </div>
+}
+
+@code {
+    [Inject]
+    public ProjectMonitorApi Api { get; set; } = default!;
+
+    [Inject]
+    public PagePermissions Permissions { get; set; } = default!;
+
+    [Inject]
+    public NotificationService NotificationService { get; set; } = default!;
+
+    [Inject]
+    public ILogger<ProjectMonitorView> Logger { get; set; } = default!;
+
+    private ProjectMonitorDto? dto;
+    private string roleMessage = string.Empty;
+    private string detectError = string.Empty;
+    private string selectedEnvironment = "all";
+    private string searchTerm = string.Empty;
+    private bool isAccessChecked;
+    private bool isDetecting;
+
+    protected override async Task OnInitializedAsync()
+    {
+        isAccessChecked = true;
+
+        // 此頁為管理員專屬：權限鍵刻意未上架角色矩陣，因此以 IsAdmin 直接判斷。
+        if (!Permissions.IsAdmin)
+        {
+            roleMessage = MagicObjectHelper.你沒有權限存取此頁面;
+            Logger.LogWarning("Project monitor page denied because the current user is not an administrator.");
+            return;
+        }
+
+        await DetectAsync();
+    }
+
+    private async Task DetectAsync()
+    {
+        isDetecting = true;
+        detectError = string.Empty;
+        try
+        {
+            var result = await Api.DetectAsync();
+            if (result.Success && result.Data is { } data)
+            {
+                dto = data;
+            }
+            else
+            {
+                detectError = result.UserMessage();
+                ViewNotification.Error(NotificationService, $"讀取專案監控結果失敗：{detectError}");
+            }
+        }
+        catch (Exception ex)
+        {
+            detectError = ex.Message;
+            Logger.LogError(ex, "Project monitor detection failed.");
+            ViewNotification.UnexpectedError(NotificationService, "偵測專案狀態時發生未預期的錯誤。", ex);
+        }
+        finally
+        {
+            isDetecting = false;
+        }
+    }
+
+    private void SelectEnvironment(string environment) => selectedEnvironment = environment;
+
+    private void OnSearchInput(ChangeEventArgs args) => searchTerm = args.Value?.ToString() ?? string.Empty;
+
+    private static int EnvironmentOrder(string environment) => environment.ToLowerInvariant() switch
+    {
+        "production" => 0,
+        "staging" => 1,
+        _ => 2,
+    };
+
+    private static string EnvironmentLabel(string environment) => environment.ToLowerInvariant() switch
+    {
+        "production" => "Production 正式環境",
+        "staging" => "Staging 測試環境",
+        _ => environment,
+    };
+
+    private static string EnvironmentClass(string environment) => environment.ToLowerInvariant() switch
+    {
+        "production" => "is-production",
+        "staging" => "is-staging",
+        _ => "",
+    };
+
+    private static string DisplayAddress(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var address))
+        {
+            return url;
+        }
+
+        return address.PathAndQuery == "/" ? address.Host : $"{address.Host}{address.PathAndQuery}";
+    }
+}

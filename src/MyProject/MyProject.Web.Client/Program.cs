@@ -1,4 +1,4 @@
-﻿using AntDesign;
+using AntDesign;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Components.WebAssembly.Hosting;
 using Microsoft.Extensions.Logging;
@@ -92,6 +92,8 @@ public static class ClientProgram
         builder.Services.AddScoped<AdminAssistantApi>();
         // 系統巡檢報告（0.10.39 起）。
         builder.Services.AddScoped<SystemReportApi>();
+        builder.Services.AddScoped<ProjectMonitorApi>();
+        builder.Services.AddScoped<ProjectSetupApi>();
         builder.Services.AddAntDesign();
 
         // AntDesign 的繁體中文語系（與 Server 版相同的補充翻譯）。
@@ -120,3 +122,4 @@ public static class ClientProgram
         await host.RunAsync();
     }
 }
+

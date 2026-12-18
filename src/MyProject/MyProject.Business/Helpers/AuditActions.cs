@@ -182,6 +182,22 @@ public static class AuditActions
         public const string View = "Category.View";
     }
 
+    /// <summary>專案監控設定（scripts/New-CrudModule.ps1 產生）。刪除為軟刪除；AutoPurge 由排程作業「已刪除資料清理」寫入。</summary>
+    public static class ProjectSetup
+    {
+        public const string Create = "ProjectSetup.Create";
+        public const string Update = "ProjectSetup.Update";
+        public const string Enable = "ProjectSetup.Enable";
+        public const string Disable = "ProjectSetup.Disable";
+        public const string Delete = "ProjectSetup.Delete";
+        public const string Restore = "ProjectSetup.Restore";
+        public const string Purge = "ProjectSetup.Purge";
+        public const string AutoPurge = "ProjectSetup.AutoPurge";
+        public const string Export = "ProjectSetup.Export";
+        public const string Search = "ProjectSetup.Search";
+        public const string View = "ProjectSetup.View";
+    }
+
     public static class Team
     {
         public const string Create = "Team.Create";

@@ -136,9 +136,11 @@ public sealed class ScaffoldScriptConventionTests
         string[] markers = ["MyProject", "myproject"];
         var extensions = ScriptTextExtensions();
         string[] skippedDirectories = [".git", "bin", "obj", ".vs", ".playwright-cli", "output", "artifacts", ".gstack", "PublishProfiles", "node_modules", "TestResults", "worktrees"];
+        string[] skippedFiles = [Path.Combine("scripts", "cloudflared-w1.bat")]; // Local tunnel launcher may contain a private token and is excluded from scaffolding.
 
         var offenders = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
             .Where(path => path.Split(Path.DirectorySeparatorChar).Any(x => skippedDirectories.Contains(x)) == false)
+            .Where(path => skippedFiles.Contains(Path.GetRelativePath(root, path), StringComparer.OrdinalIgnoreCase) == false)
             .Where(path => extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) == false)
             .Where(path => Path.GetExtension(path) is not (".user" or ".suo" or ".trx" or ".log")) // 腳本不複製的個人檔（$excludedFilePatterns）與本機產物
             .Where(path => new FileInfo(path).Length < 5 * 1024 * 1024)

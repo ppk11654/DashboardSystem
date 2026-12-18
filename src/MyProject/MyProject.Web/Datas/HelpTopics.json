@@ -8,6 +8,7 @@
   { "route": "/Profile", "title": "個人資料", "file": "profile.md" },
   { "route": "/TwoFactorSetup", "title": "兩步驟驗證", "file": "twofactorsetup.md" },
   { "route": "/system-health", "title": "系統健康監控", "file": "system-health.md" },
+  { "route": "/project-monitor", "title": "專案監控儀表板", "file": "project-monitor.md" },
   { "route": "/logs", "title": "日誌檢視", "file": "logs.md" },
   { "route": "/log-level-setting", "title": "日誌等級設定", "file": "log-level-setting.md" },
   { "route": "/scheduled-jobs", "title": "排程作業", "file": "scheduled-jobs.md" },
@@ -24,5 +25,6 @@
   { "route": "/data-retention", "title": "資料保留與清理", "file": "data-retention.md" },
   { "route": "/system-reports", "title": "系統巡檢報告", "file": "system-reports.md" },
   { "route": "/announcements", "title": "公告管理", "file": "announcements.md" },
-  { "route": "/prompt-templates", "title": "AI 提示詞", "file": "prompt-templates.md" }
+  { "route": "/prompt-templates", "title": "AI 提示詞", "file": "prompt-templates.md" },
+  { "route": "/project-setup", "title": "專案監控設定", "file": "project-setup.md" }
 ]

@@ -1,0 +1,10 @@
+﻿1. LK-雲考勤 : http://210.61.2.211/LKRIMSWeb/Auths/login1  資料庫連線: "Server=210.61.2.211\\SQL2K16;Database=RIMS_Attendance;user id=RIMS_AttendanceSA;password=ODFCQzU2QUNDRTFFMThENjI5MTJBRkVGM0E2MzM2NkI;Trusted_Connection=True;MultipleActiveResultSets=true;Connection Timeout=30;integrated security=False;Encrypt=false"
+2. LK-企業入口 : http://210.61.2.211/LKWeb40/Login.aspx 資料庫連線: "Server=210.61.2.211\\SQL2K16;Database=LKBlzdb;user id=LKBlzdb;password=mis123;Trusted_Connection=True;MultipleActiveResultSets=true;Connection Timeout=30;integrated security=False;Encrypt=false"
+3. LK-薪資: http://210.61.2.211/LKWeb20/ 資料庫連線:"Server=210.61.2.211\\SQL2K16;Database=LKdb;user id=LKdb;password=8ik,9ol.;Trusted_Connection=True;MultipleActiveResultSets=true;Connection Timeout=30;integrated security=False;Encrypt=false"
+4. HCCMS-報關系統: https://hccmsweb-hueycvaueafza4c2.japanwest-01.azurewebsites.net/Auths/login2  資料庫連線: "Server=tcp:sl-dbp.database.windows.net,1433;Initial Catalog=hccms;Persist Security Info=False;User ID=app_hccms_jacky;Password=qHrgB1UXp0lrg@794nZM#b@e#o9-8t;MultipleActiveResultSets=False;Encrypt=True;TrustServerCertificate=True;Connection Timeout=30;"
+
+
+4. Staging-雲考勤: https://slstage.ap.ngrok.io/LKRIMSWeb/Auths/login1 資料庫連線:"Server=1.tcp.jp.ngrok.io,20629;Initial Catalog=RIMS_Attendance;Persist Security Info=False;User ID=RIMS_Attendance;Password=mis123;MultipleActiveResultSets=False;Encrypt=True;TrustServerCertificate=True;Connection Timeout=30;"
+5. Staging-SLBlazor : https://slstage.ap.ngrok.io/SLBlzWeb/Auths/login1 資料庫連線:"Server=1.tcp.jp.ngrok.io,20629;Database=SLBlazorDB;user id=SLBlazorDB;password=mis123;Encrypt=False;MultipleActiveResultSets=true;Connection Timeout=100000;integrated security=False"
+5. Staging-HCCMS : https://slstage.ap.ngrok.io/HCCMSWeb  資料庫連線: "Server=1.tcp.jp.ngrok.io,20629;Database=hccms;user id=hccms;password=mis123;Encrypt=False;MultipleActiveResultSets=true;Connection Timeout=100000;integrated security=False"
+6. Staging-Dashboard : https://dashboard.jkstage.cc/  資料庫連線: "DatabasePath": "C:\\Data\\MyProject\\DB",   // SQLite 資料庫檔所在資料夾

@@ -101,6 +101,9 @@ public class MagicObjectHelper
     public const string 角色_資料定義 = "資料定義管理功能";
     public const string 角色_分類清單 = "分類清單";
     public const string 角色_團隊清單 = "團隊清單";
+
+    /// <inheritdoc cref="角色_系統管理"/>
+    public const string 角色_專案監控設定 = "專案監控設定";
     public const string 角色_登出 = "登出";
 
     /// <summary>
@@ -124,6 +127,8 @@ public class MagicObjectHelper
 
     /// <inheritdoc cref="角色_監控與診斷"/>
     public const string 角色_日誌等級設定 = "日誌等級設定";
+    /// <inheritdoc cref="角色_監控與診斷"/>
+    public const string 角色_專案監控儀表板 = "專案監控儀表板";
 
     /// <summary>「AI 管理」子群組（0.9.113 起）的管理員專屬頁面；不授予任何角色的機制同 <see cref="角色_監控與診斷"/>。</summary>
     public const string 角色_Token用量 = "Token 用量";

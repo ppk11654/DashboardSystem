@@ -597,7 +597,7 @@ public sealed class SoftDeleteUserRoleTests
             .ToList();
 
         Assert.Equal(
-            new[] { nameof(Category), nameof(MyUser), nameof(Project), nameof(RoleView), nameof(Team) },
+            new[] { nameof(Category), nameof(MyUser), nameof(Project), nameof(ProjectSetup), nameof(RoleView), nameof(Team) },
             softDeletable.Select(x => x.ClrType.Name).Order().ToArray());
         Assert.All(softDeletable, entityType =>
             Assert.Contains(entityType.GetDeclaredQueryFilters(), f => f.Key == ISoftDeletable.FilterName));

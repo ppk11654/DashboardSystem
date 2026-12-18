@@ -15,6 +15,18 @@
         "name": "專案項目",
         "icon": "workspaces",
         "url": "/projects"
+      },
+      {
+        "id": 71,
+        "name": "專案監控儀表板",
+        "icon": "monitor_heart",
+        "url": "/project-monitor"
+      },
+      {
+        "id": 102,
+        "name": "專案監控設定",
+        "icon": "settings",
+        "url": "/project-setup"
       }
     ]
   },

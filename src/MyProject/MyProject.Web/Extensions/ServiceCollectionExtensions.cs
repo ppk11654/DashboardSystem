@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Cors.Infrastructure;
+using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Localization;
 using Microsoft.AspNetCore.RateLimiting;
@@ -27,6 +27,7 @@ using MyProject.Web.Email;
 using MyProject.Web.Health;
 using MyProject.Web.Hosting;
 using MyProject.Web.Diagnostics;
+using MyProject.Web.ProjectMonitor;
 using MyProject.Web.Localization;
 using MyProject.Web.Dashboard;
 using MyProject.Web.DataRetention;
@@ -110,7 +111,11 @@ public static class ServiceCollectionExtensions
         // 4. 逾時設為無限（0.9.140 起）：改由 AiAccountingChatClient 以 CancelAfter 控管每一次模型呼叫，
         //    這樣才分得出「使用者取消」與「逾時」，健康探測也能有自己的短逾時。
         services.AddHttpClient(AiAgentFactory.HttpClientName, client => client.Timeout = Timeout.InfiniteTimeSpan);
+        // 專案監控儀表板用 HttpClient：偵測受監控網站的 HTTP 可達性，逾時設短一點，避免開頁時卡太久。
+        services.AddHttpClient("ProjectMonitor", client => client.Timeout = TimeSpan.FromSeconds(10));
         services.AddScoped<IDatabaseUsageService, DatabaseUsageService>();
+        services.AddScoped<IProjectMonitorService, ProjectMonitorService>();
+        services.AddOptions<ProjectMonitorOptions>().BindConfiguration("ProjectMonitor");
         services.AddScoped<IHealthLogReader, HealthLogReader>();
         services.AddScoped<ISystemHealthService, SystemHealthService>();
         services.AddScoped<NotificationTestService>();
@@ -200,6 +205,8 @@ public static class ServiceCollectionExtensions
         // 一次性下載票證（0.10.3 起）：存在記憶體、單一行程有效，所以是 singleton。
         services.AddSingleton<DownloadTicketService>();
         services.AddScoped<CategoryService>();
+        services.AddScoped<ProjectSetupService>();
+        services.AddScoped<IProjectSetupMonitorReader>(sp => sp.GetRequiredService<ProjectSetupService>());
         services.AddScoped<TeamService>();
 
         // 稽核紀錄的「讀」端。寫端是 Services/Other 的 AuditLogService（0.9.131 起也改用 IDbContextFactory，

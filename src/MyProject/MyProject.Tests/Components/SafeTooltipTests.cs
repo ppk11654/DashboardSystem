@@ -4,12 +4,18 @@ using MyProject.Web.Components.Commons;
 
 namespace MyProject.Tests.Components;
 
+[CollectionDefinition(nameof(SafeTooltipCollection), DisableParallelization = true)]
+public sealed class SafeTooltipCollection
+{
+}
+
 /// <summary>
 /// 提示框滑鼠移開後一定會收起（0.10.32 起）。實機（scripts/e2e/ux-tooltips.mjs）發現專案項目頁滑過的「修改」「刪除」提示框全部停住：
 /// 按鈕以 <c>@bind-Visible</c> 在按下時收起提示框，但提示框一顯示 <c>Visible</c> 就變成 true，
 /// AntDesign 的提示框在 <c>Visible</c> 為 true、又沒有 <c>ComplexAutoCloseAndVisible</c> 時，滑鼠離開不會自己收起。
 /// 「顯示到一半就離開」的另一個漏洞要有真的瀏覽器才能重現，由 e2e 腳本驗證。
 /// </summary>
+[Collection(nameof(SafeTooltipCollection))]
 public sealed class SafeTooltipTests : ComponentTestBase
 {
     [Fact]

@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
@@ -1201,7 +1201,9 @@ public class ApiTestApplicationFactory : WebApplicationFactory<Program>
             // 明寫 None：開發者本機若用 User Secrets／環境變數開了 Smtp，整合測試也不可以真的寄信。
             // Pickup 資料夾同樣指到 rootPath，切換 provider 的子類才不會寫進真正的信件資料夾。
             ["EmailSettings:Provider"] = "None",
-            ["EmailSettings:PickupDirectory"] = Path.Combine(rootPath, "Mails")
+            ["EmailSettings:PickupDirectory"] = Path.Combine(rootPath, "Mails"),
+            ["ProjectMonitor:HttpTimeoutSeconds"] = "2",
+            ["ProjectMonitor:DbTimeoutSeconds"] = "2",
         };
     }
 }
@@ -1424,3 +1426,5 @@ public sealed class ContractProbeController : ControllerBase
         }
     }
 }
+
+

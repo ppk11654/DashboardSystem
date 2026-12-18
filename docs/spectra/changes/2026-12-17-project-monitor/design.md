@@ -1,0 +1,60 @@
+﻿## Context
+
+`ProjectMonitorService` 目前以程式內的 `DefaultProjects` 提供八筆監控目標；`/project-monitor` 只能查看與偵測，目標內容不能由管理者修改。專案使用 Blazor WebAssembly 前端、版本化 Web API、SQLite 持久化與宣告式頁面權限。新需求包含管理頁、API、資料表與既有監控流程，因此需要明確定義資料遷移、權限及操作說明的交付契約。
+
+實作須遵循 `docs/guides/腳手架開發指引.md` 的 CRUD 模組步驟與 `scripts/New-CrudModule.ps1`，以及速查表中的分層、SQLite migration、頁面權限和頁面 Help 規則。
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- 管理員能在 `/project-setup` 新增、檢視、編輯及刪除監控目標，並在 `/project-monitor` 直接進入設定頁。
+- 監控清單與即時偵測使用 SQLite 中已保存的設定；部署更新後既有八筆目標仍可監控。
+- 設定涵蓋環境、專案名稱、顯示標籤、網站 URL、資料庫伺服器／端點、資料庫名稱及資料庫類型。
+- CRUD API 採管理員授權，輸入驗證失敗以既有 `ApiResult<T>` 回傳；維持現有偵測行為與狀態呈現。
+- 頁面依腳手架產生器建立，再依需求調整；同步權限、HelpTopics、固定七段操作說明、使用手冊、changelog、版本與測試。
+
+**Non-Goals:**
+
+- 不新增資料庫帳號、密碼或連線字串密碼欄位；SQL Server／Azure SQL 仍只以 TCP 可達性表示狀態，SQLite 仍以目前檔案連線檢查。
+- 不在本次加入排程設定、登入憑證探測、跨環境同步、匯入／匯出或批次維護。
+- 不改變環境篩選與搜尋、網站 `Accept-Language: zh-TW`、已驗證 SQL 端點或各類資料庫的偵測語意。
+
+## Decisions
+
+### Persist monitor targets in SQLite
+
+監控目標由專用 Entity／DTO 與資料服務持久化，SQLite migration 將目前八筆預設目標寫入新資料表；完成遷移後讀取服務不得再回退到程式內固定清單。相較於 JSON/appsettings 設定，SQLite 能支援線上 CRUD、既有資料庫備份及一致的 API 驗證。
+
+### Generate the setup module with the CRUD scaffold
+
+依腳手架指引執行 `scripts/New-CrudModule.ps1` 產生 CRUD 基本結構，再把欄位及操作調整為專案監控目標。相較手工複製既有頁面，產生器會帶入本專案 DTO、API、授權、資料服務、驗證及測試的標準骨架。
+
+### Keep database credentials out of monitor configuration
+
+設定只保存可供端點檢查與畫面顯示的主機／埠、資料庫名稱與類型，不保存登入密碼。這保留既有監控安全邊界，也避免新管理頁成為秘密資料儲存介面。
+
+### Link setup from the monitor page and menu hierarchy
+
+在 `/project-monitor` 增加「專案監控設定」入口，並將 `/project-setup` 登記在「專案管理」選單，另由 `/project-monitor` 提供直接入口。頁面與 API 均只供管理員使用；不新增獨立角色權限鍵。
+
+## Implementation Contract
+
+- **使用者行為：**管理員開啟「專案監控設定」可新增、檢視、修改與刪除目標；儲存成功後重新載入可見更新。專案監控總覽提供連結進入設定。非管理員不能載入管理頁或呼叫 CRUD API。
+- **資料形狀：**每筆設定包含 `Env`、`Name`、`Client`、`Url`、`Server`、`Db`、`DbType`；表單與 API 不接受資料庫帳密。部署遷移時建立持久化資料並帶入原有八筆設定，之後 CRUD 讀寫該資料。
+- **驗證與失敗：**必填監控識別／端點欄位及 URL 格式錯誤時不得寫入，API 依既有驗證慣例回傳 `ApiResult<T>` 錯誤；儲存失敗時 UI 不顯示成功。刪除確認後該目標不再出現在總覽或後續偵測結果。
+- **偵測：**網站與資料庫即時偵測沿用現有 `ProjectMonitorService` 判定與逾時；設定異動會影響下一次偵測。共用伺服器摘要只統計目前有效設定。
+- **驗收：**測試涵蓋 CRUD 授權、欄位驗證、資料持久化、八筆預設資料遷移、偵測服務讀取最新設定、刪除後清單／偵測移除與監控頁導覽；`spectra analyze`、`spectra validate` 及本機品質閘門通過。管理員完成實際頁面 CRUD 與重新整理驗收。
+- **範圍內：**專案監控設定資料、管理 API／頁面、監控讀取整合、遷移、導航、權限及隨頁面要求的文件。
+- **範圍外：**新增認證探測、密碼保存、排程管理、非管理員 CRUD、SQL query 偵測與外部監控整合。
+
+## Risks / Trade-offs
+
+- [Migration must preserve customized deployments] → 以穩定識別值或可重複執行的資料遷移策略避免覆蓋既存目標；遷移測試確認八筆基準資料各寫入一次。
+- [Deleting a target removes its future monitoring coverage] → 設定頁明確要求確認刪除，監控總覽於下次載入／偵測反映結果。
+- [Scaffold output may include unrelated CRUD fields or behaviors] → 以專案監控目標資料契約裁剪產生器輸出，並檢閱所有生成端點的管理員授權。
+
+## Migration Plan
+
+建立 SQLite migration 與既有八筆目標資料。部署後設定頁與監控頁共用同一資料來源；回滾程式版本前先備份資料庫，migration 回退不得默默刪除管理員新增的設定。若框架不支援安全降版，採向前修復版本，不手動刪除目標資料。
+

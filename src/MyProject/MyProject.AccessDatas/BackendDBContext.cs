@@ -49,6 +49,7 @@ public partial class BackendDBContext : DbContext
     public virtual DbSet<PasswordHistory> PasswordHistory { get; set; }
     public virtual DbSet<TwoFactorBackupCode> TwoFactorBackupCode { get; set; }
     public virtual DbSet<PromptTemplate> PromptTemplate { get; set; }
+    public virtual DbSet<ProjectSetup> ProjectSetup { get; set; }
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
@@ -377,6 +378,13 @@ public partial class BackendDBContext : DbContext
         });
         #endregion
 
+        #region 專案監控設定（scripts/New-CrudModule.ps1 產生）：名稱唯一（只約束未刪除的資料）
+        modelBuilder.Entity<ProjectSetup>(entity =>
+        {
+            entity.HasIndex(x => new { x.Env, x.Name }).IsUnique().HasFilter(ActiveRowsOnly);
+        });
+        #endregion
+
         OnModelCreatingPartial(modelBuilder);
     }
 

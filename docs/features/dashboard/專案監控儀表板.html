@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<link rel="icon" href="data:," />
+<title>專案監控儀表板</title>
+<script id="hatch-space-target">
+  (() => {
+    const params = new URLSearchParams(location.hash.slice(1));
+    const root = document.documentElement;
+    const target = params.get("hatch_target");
+    if (target === "tv" || target === "charm") root.dataset.hatchTarget = target;
+    const widget = params.get("hatch_view") === "widget";
+    root.dataset.hatchView = widget ? "widget" : "app";
+    if (widget) {
+      root.dataset.hatchWidget = params.get("hatch_widget") || "default";
+      root.dataset.hatchInstance = params.get("hatch_instance") || "";
+      const sizes = ["small", "medium", "large", "watch", "watch_round"];
+      root.dataset.hatchSize = sizes.includes(params.get("hatch_size")) ? params.get("hatch_size") : "small";
+      const style = document.createElement("style");
+      style.textContent = 'html[data-hatch-view="widget"], html[data-hatch-view="widget"] body { background: transparent; }';
+      document.head.prepend(style);
+    }
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    color-scheme: light dark;
+    --bg:#edf0f4; --surface:#ffffff; --surface2:#f5f7fa; --ink:#16202c; --muted:#64748a;
+    --line:#dbe2ec; --ok:#0c8a5f; --ok-bg:#e2f4ec; --warn:#b45309; --warn-bg:#fdf0dc;
+    --bad:#c92a2a; --bad-bg:#fde8e8; --unknown:#7c8aa0; --unknown-bg:#e8edf3;
+    --prod:#2456c8; --prod-bg:#e3ebfd; --stage:#8a5a00; --stage-bg:#fbeecb;
+    --accent:#0f766e; --shadow:0 1px 2px rgba(22,32,44,.05),0 8px 24px -16px rgba(22,32,44,.25);
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#0c1118; --surface:#151d28; --surface2:#1a2432; --ink:#e8eef6; --muted:#93a4ba;
+      --line:#263345; --ok:#34d399; --ok-bg:#0e2c22; --warn:#fbbf24; --warn-bg:#33270c;
+      --bad:#f87171; --bad-bg:#38191a; --unknown:#8fa1b8; --unknown-bg:#223041;
+      --prod:#8fb0ff; --prod-bg:#1c2c52; --stage:#fcd34d; --stage-bg:#3a2f0e;
+      --accent:#2dd4bf; --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 26px -16px rgba(0,0,0,.7);
+    }
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0;background:var(--bg);color:var(--ink);
+    font-family:"Noto Sans TC",system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;
+    padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));
+  }
+  button,input{font:inherit}
+  button{min-height:40px;cursor:pointer}
+  .mono{font-family:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
+  .wrap{max-width:1180px;margin:0 auto;padding:20px 16px 44px}
+
+  /* ---------- top strip ---------- */
+  .top{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin-bottom:14px}
+  .top h1{font-size:22px;font-weight:900;letter-spacing:.01em;margin:0}
+  .proto{
+    display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;
+    color:var(--warn);background:var(--warn-bg);border:1px dashed var(--warn);
+    padding:4px 11px;border-radius:999px;
+  }
+  .top .spacer{flex:1}
+  .checked{font-size:13px;color:var(--muted)}
+  .checked b{color:var(--ink);font-weight:600}
+  .recheck{
+    border:1px solid var(--line);background:var(--surface);color:var(--ink);
+    border-radius:10px;padding:0 16px;font-weight:700;font-size:14px;
+    display:inline-flex;align-items:center;gap:8px;box-shadow:var(--shadow);
+  }
+  .recheck:hover{border-color:var(--accent);color:var(--accent)}
+  .recheck:disabled{opacity:.55;cursor:wait}
+  .spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--accent);display:none}
+  .recheck.busy .spin{display:block;animation:rot .7s linear infinite}
+  @keyframes rot{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion:reduce){.recheck.busy .spin{animation:none}}
+
+  .notice{
+    font-size:13.5px;line-height:1.65;color:var(--muted);
+    background:var(--surface);border:1px solid var(--line);border-radius:12px;
+    padding:11px 14px;margin-bottom:16px;
+  }
+  .notice b{color:var(--warn)}
+
+  /* ---------- summary ---------- */
+  .summary{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
+  .stat{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 16px;box-shadow:var(--shadow)}
+  .stat .n{font-size:30px;font-weight:900;line-height:1.1;font-variant-numeric:tabular-nums}
+  .stat .n small{font-size:16px;color:var(--muted);font-weight:700}
+  .stat .l{font-size:13px;color:var(--muted);margin-top:3px;display:flex;align-items:center;gap:6px}
+  .stat .sub{font-size:12px;color:var(--muted);margin-top:5px}
+  .dot{width:9px;height:9px;border-radius:50%;flex:none}
+  .dot.ok{background:var(--ok)} .dot.warn{background:var(--warn)} .dot.bad{background:var(--bad)} .dot.unknown{background:var(--unknown)}
+  .pulse{box-shadow:0 0 0 0 color-mix(in srgb,var(--ok) 45%,transparent);animation:pulse 2.2s infinite}
+  @keyframes pulse{70%{box-shadow:0 0 0 7px transparent}100%{box-shadow:0 0 0 0 transparent}}
+  @media (prefers-reduced-motion:reduce){.pulse{animation:none}}
+
+  /* shared infra strip */
+  .infra{
+    display:flex;flex-wrap:wrap;gap:8px 22px;align-items:center;
+    background:var(--surface2);border:1px solid var(--line);border-radius:12px;
+    padding:10px 14px;margin-bottom:20px;font-size:13px;color:var(--muted);
+  }
+  .infra b{color:var(--ink);font-weight:700}
+  .infra .mono{font-size:12.5px;color:var(--ink)}
+
+  /* ---------- controls ---------- */
+  .controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:18px}
+  .seg{display:flex;background:var(--surface);border:1px solid var(--line);border-radius:11px;padding:3px;gap:2px}
+  .seg button{
+    border:0;background:transparent;color:var(--muted);font-weight:700;font-size:14px;
+    padding:0 16px;border-radius:8px;min-height:36px;
+  }
+  .seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+  .search{flex:1;min-width:180px;position:relative}
+  .search input{
+    width:100%;min-height:42px;border:1px solid var(--line);border-radius:11px;
+    background:var(--surface);color:var(--ink);padding:0 14px 0 38px;font-size:14.5px;outline:none;
+  }
+  .search input:focus{border-color:var(--accent)}
+  .search svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted)}
+  .legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12.5px;color:var(--muted);align-items:center}
+  .legend span{display:inline-flex;align-items:center;gap:5px}
+
+  /* ---------- sections & cards ---------- */
+  .env-head{display:flex;align-items:baseline;gap:10px;margin:22px 0 12px}
+  .env-head:first-of-type{margin-top:4px}
+  .env-head h2{font-size:16px;font-weight:900;margin:0;letter-spacing:.02em}
+  .env-head .cnt{font-size:13px;color:var(--muted)}
+  .env-head .rule{flex:1;height:1px;background:var(--line)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));gap:14px}
+  .grid>*{min-width:0}
+  .card{
+    background:var(--surface);border:1px solid var(--line);border-radius:16px;min-width:0;
+    padding:16px 17px 14px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:12px;
+  }
+  .card.checking{opacity:.55}
+  .card-top{display:flex;align-items:flex-start;gap:10px}
+  .card-top .titles{flex:1;min-width:0}
+  .card h3{margin:0;font-size:16.5px;font-weight:900;line-height:1.35}
+  .card .client{font-size:12.5px;color:var(--muted);margin-top:2px}
+  .badge{font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:999px;flex:none;letter-spacing:.03em}
+  .badge.prod{color:var(--prod);background:var(--prod-bg)}
+  .badge.stage{color:var(--stage);background:var(--stage-bg)}
+  .overall{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--ok);background:var(--ok-bg);padding:3px 10px;border-radius:999px;flex:none}
+
+  .rows{display:flex;flex-direction:column}
+  .row{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line);min-height:44px}
+  .row .ic{width:30px;height:30px;border-radius:8px;background:var(--surface2);display:grid;place-items:center;color:var(--muted);flex:none}
+  .row .main{flex:1;min-width:0}
+  .row .k{font-size:12px;color:var(--muted);font-weight:700;letter-spacing:.04em}
+  .row .v{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .row .v a{color:var(--ink);text-decoration:none;display:block;overflow:hidden;text-overflow:ellipsis}
+  .row .v a:hover{color:var(--accent);text-decoration:underline}
+  .row .v .mono{font-size:12.5px}
+  .row .v.dim{color:var(--muted)}
+  .st{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;flex:none;text-align:right}
+  .st small{display:block;font-weight:500;color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
+  .st.ok{color:var(--ok)} .st.unknown{color:var(--unknown)}
+  .ext{color:var(--muted);flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:8px}
+  .ext:hover{color:var(--accent);background:var(--surface2)}
+
+  .empty{display:none;text-align:center;color:var(--muted);padding:44px 16px;font-size:14.5px}
+  footer{margin-top:30px;font-size:12.5px;color:var(--muted);line-height:1.7}
+
+  @media (max-width:720px){
+    .summary{grid-template-columns:repeat(2,1fr)}
+    .grid{grid-template-columns:minmax(0,1fr)}
+    .top h1{font-size:20px}
+    .checked{order:3;width:100%}
+  }
+
+  /* ---------- widget ---------- */
+  .widget{display:none}
+  html[data-hatch-view="widget"] .app{display:none}
+  html[data-hatch-view="widget"] body{background:transparent}
+  html[data-hatch-view="widget"] .widget{
+    display:flex;flex-direction:column;height:100dvh;padding:16px 24px 12px;color:var(--ink);
+  }
+  .w-tag{font-size:11px;font-weight:700;letter-spacing:.08em;color:var(--warn);text-transform:uppercase}
+  .w-big{font-size:30px;line-height:34px;font-weight:500;margin-top:4px;font-variant-numeric:tabular-nums}
+  .w-big small{font-size:16px;color:var(--muted)}
+  .w-line{font-size:14px;line-height:20px;color:var(--muted);margin-top:2px}
+  .w-rows{margin-top:10px;display:flex;flex-direction:column;gap:7px;overflow:hidden}
+  .w-row{display:flex;align-items:center;gap:8px;font-size:14px;line-height:20px;white-space:nowrap}
+  .w-row .nm{flex:1;overflow:hidden;text-overflow:ellipsis}
+  .w-row .ms{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+  .w-foot{margin-top:auto;font-size:12px;color:var(--muted)}
+  html[data-hatch-size="small"] .w-rows, html[data-hatch-size="watch"] .w-rows,
+  html[data-hatch-size="watch_round"] .w-rows{display:none}
+  html[data-hatch-size="medium"] .w-row:nth-child(n+3){display:none}
+  html[data-hatch-size="medium"] .w-foot{display:none}
+  html[data-hatch-size="large"] .w-big{font-size:40px;line-height:44px}
+  html[data-hatch-size="large"] .w-rows{gap:5px;margin-top:8px}
+  html[data-hatch-size="large"] .w-row{font-size:13.5px;line-height:18px}
+  html[data-hatch-size="large"] .w-foot{padding-top:8px}
+  html[data-hatch-size="watch"] .widget, html[data-hatch-size="watch_round"] .widget{
+    align-items:center;justify-content:center;text-align:center;padding:24px;
+  }
+  html[data-hatch-size="watch"] .w-foot, html[data-hatch-size="watch_round"] .w-foot{display:none}
+</style>
+</head>
+<body>
+
+<!-- ===================== widget ===================== -->
+<section class="widget" aria-label="專案監控摘要">
+  <div class="w-tag">雛型模擬</div>
+  <div class="w-big">8<small> / 8 專案</small></div>
+  <div class="w-line">網站與資料庫模擬正常 · 排程待補</div>
+  <div class="w-rows" id="wRows"></div>
+  <div class="w-foot">Production 4 · Staging 4 — 狀態為模擬示意</div>
+</section>
+
+<!-- ===================== app ===================== -->
+<main class="app">
+  <div class="wrap">
+
+    <div class="top">
+      <h1>所有專案一覽</h1>
+      <span class="proto">⚠ 雛型模擬</span>
+      <span class="spacer"></span>
+      <span class="checked">模擬偵測時間 <b id="checkedAt">—</b></span>
+      <button class="recheck" id="recheckBtn" type="button"><span class="spin"></span><span id="recheckLabel">模擬重新偵測</span></button>
+    </div>
+
+    <p class="notice">
+      這是<b>雛型模擬</b>頁面：下方所有狀態（正常／回應時間／偵測時間）都是示意資料，<b>不是即時偵測結果</b>。
+      專案、網站網址與資料庫伺服器／名稱為實際清單；排程先預留位置，之後再補。
+    </p>
+
+    <section class="summary" aria-label="狀態摘要（模擬）">
+      <div class="stat">
+        <div class="n">8</div>
+        <div class="l">監控專案</div>
+        <div class="sub">Production 4 · Staging 4</div>
+      </div>
+      <div class="stat">
+        <div class="n"><span id="webOk">8</span><small> / 8</small></div>
+        <div class="l"><span class="dot ok pulse"></span>網站模擬正常</div>
+        <div class="sub">平均回應 <span id="webAvg">—</span>（模擬）</div>
+      </div>
+      <div class="stat">
+        <div class="n"><span id="dbOk">8</span><small> / 8</small></div>
+        <div class="l"><span class="dot ok pulse"></span>資料庫模擬正常</div>
+        <div class="sub">SQL Server 7 · SQLite 1</div>
+      </div>
+      <div class="stat">
+        <div class="n">0<small> / 8</small></div>
+        <div class="l"><span class="dot unknown"></span>排程已設定</div>
+        <div class="sub">預留中，待補排程清單</div>
+      </div>
+    </section>
+
+    <div class="infra" aria-label="共用基礎設施">
+      <span><b>共用伺服器</b></span>
+      <span><span class="mono">210.61.2.211\SQL2K16</span> · Production 資料庫 ×3</span>
+      <span><span class="mono">sl-dbp.database.windows.net</span> · Azure SQL ×1</span>
+      <span><span class="mono">1.tcp.jp.ngrok.io:20629</span> · Staging 資料庫 ×3</span>
+      <span><span class="mono">SQLite 本機檔案</span> · ×1</span>
+    </div>
+
+    <div class="controls">
+      <div class="seg" role="group" aria-label="環境篩選">
+        <button type="button" data-filter="all" aria-pressed="true">全部</button>
+        <button type="button" data-filter="production" aria-pressed="false">Production</button>
+        <button type="button" data-filter="staging" aria-pressed="false">Staging</button>
+      </div>
+      <label class="search">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search" type="search" placeholder="搜尋專案、資料庫、伺服器…" aria-label="搜尋專案">
+      </label>
+      <div class="legend" aria-label="狀態圖例">
+        <span><span class="dot ok"></span>正常</span>
+        <span><span class="dot warn"></span>警告</span>
+        <span><span class="dot bad"></span>異常</span>
+        <span><span class="dot unknown"></span>未設定</span>
+      </div>
+    </div>
+
+    <div id="sections"></div>
+    <p class="empty" id="empty">找不到符合的專案，換個關鍵字試試。</p>
+
+    <footer>
+      資料庫只列伺服器與資料庫名稱，不顯示連線帳號與密碼。網站連結可直接開啟對應登入頁。
+      下一步：補上各專案排程清單後，再接即時偵測（網站 HTTP 狀態、資料庫連線、排程最後執行結果）。
+    </footer>
+  </div>
+</main>
+
+<script>
+  var PROJECTS = [
+    { env:"production", name:"LK 雲考勤", client:"LK · Production",
+      url:"http://210.61.2.211/LKRIMSWeb/Auths/login1",
+      server:"210.61.2.211\\SQL2K16", db:"RIMS_Attendance", dbType:"SQL Server", webMs:412, dbMs:38 },
+    { env:"production", name:"LK 企業入口", client:"LK · Production",
+      url:"http://210.61.2.211/LKWeb40/Login.aspx",
+      server:"210.61.2.211\\SQL2K16", db:"LKBlzdb", dbType:"SQL Server", webMs:356, dbMs:31 },
+    { env:"production", name:"LK 薪資", client:"LK · Production",
+      url:"http://210.61.2.211/LKWeb20/",
+      server:"210.61.2.211\\SQL2K16", db:"LKdb", dbType:"SQL Server", webMs:289, dbMs:27 },
+    { env:"production", name:"HCCMS 報關系統", client:"HCCMS · Production · Azure",
+      url:"https://hccmsweb-hueycvaueafza4c2.japanwest-01.azurewebsites.net/Auths/login2",
+      server:"sl-dbp.database.windows.net,1433", db:"hccms", dbType:"Azure SQL", webMs:523, dbMs:64 },
+    { env:"staging", name:"LK 雲考勤", client:"LK · Staging · ngrok",
+      url:"https://slstage.ap.ngrok.io/LKRIMSWeb/Auths/login1",
+      server:"1.tcp.jp.ngrok.io,20629", db:"RIMS_Attendance", dbType:"SQL Server", webMs:688, dbMs:92 },
+    { env:"staging", name:"SLBlazor", client:"SL · Staging · ngrok",
+      url:"https://slstage.ap.ngrok.io/SLBlzWeb/Auths/login1",
+      server:"1.tcp.jp.ngrok.io,20629", db:"SLBlazorDB", dbType:"SQL Server", webMs:604, dbMs:85 },
+    { env:"staging", name:"HCCMS 報關系統", client:"HCCMS · Staging · ngrok",
+      url:"https://slstage.ap.ngrok.io/HCCMSWeb",
+      server:"1.tcp.jp.ngrok.io,20629", db:"hccms", dbType:"SQL Server", webMs:731, dbMs:98 },
+    { env:"staging", name:"Dashboard", client:"Dashboard · Staging",
+      url:"https://dashboard.jkstage.cc/",
+      server:"C:\\Data\\MyProject\\DB", db:"SQLite 資料庫檔", dbType:"SQLite", webMs:244, dbMs:6 }
+  ];
+
+  var ICONS = {
+    web:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z"/></svg>',
+    db:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>',
+    clock:'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>',
+    ext:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4 11 13M19 13.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5.5"/></svg>'
+  };
+
+  function esc(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+  function hostOf(url){ try{ return new URL(url).host; }catch(e){ return url; } }
+  function pathOf(url){ try{ var u=new URL(url); return u.pathname==="/"?"":u.pathname; }catch(e){ return ""; } }
+
+  function cardHTML(p, i){
+    var badge = p.env==="production"
+      ? '<span class="badge prod">PRODUCTION</span>'
+      : '<span class="badge stage">STAGING</span>';
+    return '' +
+    '<article class="card" data-i="'+i+'" data-env="'+p.env+'">' +
+      '<div class="card-top"><div class="titles">' +
+        '<h3>'+esc(p.name)+'</h3><div class="client">'+esc(p.client)+'</div>' +
+      '</div>'+badge+'</div>' +
+      '<div class="rows">' +
+        '<div class="row"><span class="ic">'+ICONS.web+'</span>' +
+          '<div class="main"><div class="k">網站</div>' +
+          '<div class="v"><a href="'+esc(p.url)+'" target="_blank" rel="noopener noreferrer" title="'+esc(p.url)+'"><span class="mono">'+esc(hostOf(p.url))+esc(pathOf(p.url))+'</span></a></div></div>' +
+          '<span class="st ok"><span>● 正常<small class="web-ms">'+p.webMs+' ms（模擬）</small></span></span>' +
+          '<a class="ext" href="'+esc(p.url)+'" target="_blank" rel="noopener noreferrer" aria-label="開啟 '+esc(p.name)+' 網站">'+ICONS.ext+'</a>' +
+        '</div>' +
+        '<div class="row"><span class="ic">'+ICONS.db+'</span>' +
+          '<div class="main"><div class="k">資料庫 · '+esc(p.dbType)+'</div>' +
+          '<div class="v" title="'+esc(p.server)+' / '+esc(p.db)+'"><span class="mono">'+esc(p.db)+'</span> <span class="dim" style="color:var(--muted)">@ '+esc(p.server)+'</span></div></div>' +
+          '<span class="st ok"><span>● 正常<small class="db-ms">'+p.dbMs+' ms（模擬）</small></span></span>' +
+        '</div>' +
+        '<div class="row"><span class="ic">'+ICONS.clock+'</span>' +
+          '<div class="main"><div class="k">排程</div>' +
+          '<div class="v dim">預留 — 待補排程清單</div></div>' +
+          '<span class="st unknown"><span>● 未設定<small>之後補上</small></span></span>' +
+        '</div>' +
+      '</div>' +
+    '</article>';
+  }
+
+  function render(){
+    var groups = [
+      {env:"production", title:"Production 正式環境"},
+      {env:"staging", title:"Staging 測試環境"}
+    ];
+    var html = "";
+    groups.forEach(function(g){
+      var items = PROJECTS.map(function(p,i){return {p:p,i:i};}).filter(function(x){return x.p.env===g.env;});
+      html += '<section data-section="'+g.env+'">' +
+        '<div class="env-head"><h2>'+g.title+'</h2><span class="cnt">'+items.length+' 個專案</span><span class="rule"></span></div>' +
+        '<div class="grid">' + items.map(function(x){return cardHTML(x.p,x.i);}).join("") + '</div></section>';
+    });
+    document.getElementById("sections").innerHTML = html;
+    updateSummary();
+    applyFilter();
+  }
+
+  function updateSummary(){
+    var avg = Math.round(PROJECTS.reduce(function(a,p){return a+p.webMs;},0)/PROJECTS.length);
+    document.getElementById("webAvg").textContent = avg + " ms";
+    var now = new Date();
+    var pad = function(n){return (n<10?"0":"")+n;};
+    document.getElementById("checkedAt").textContent =
+      pad(now.getHours())+":"+pad(now.getMinutes())+":"+pad(now.getSeconds())+"（模擬）";
+  }
+
+  /* filter + search */
+  var filter = "all", query = "";
+  function applyFilter(){
+    var visible = 0;
+    document.querySelectorAll(".card").forEach(function(card){
+      var p = PROJECTS[+card.dataset.i];
+      var hay = (p.name+" "+p.client+" "+p.db+" "+p.server+" "+p.url+" "+p.dbType).toLowerCase();
+      var show = (filter==="all" || p.env===filter) && (!query || hay.indexOf(query)>-1);
+      card.style.display = show ? "" : "none";
+      if(show) visible++;
+    });
+    document.querySelectorAll("[data-section]").forEach(function(sec){
+      var any = Array.prototype.some.call(sec.querySelectorAll(".card"), function(c){return c.style.display!=="none";});
+      sec.style.display = any ? "" : "none";
+    });
+    document.getElementById("empty").style.display = visible ? "none" : "block";
+  }
+  document.querySelectorAll(".seg button").forEach(function(btn){
+    btn.addEventListener("click", function(){
+      filter = btn.dataset.filter;
+      document.querySelectorAll(".seg button").forEach(function(b){
+        b.setAttribute("aria-pressed", b===btn ? "true" : "false");
+      });
+      applyFilter();
+    });
+  });
+  document.getElementById("search").addEventListener("input", function(e){
+    query = e.target.value.trim().toLowerCase();
+    applyFilter();
+  });
+
+  /* simulated re-check: varies the mock timings, stays clearly labelled */
+  var btn = document.getElementById("recheckBtn");
+  btn.addEventListener("click", function(){
+    btn.disabled = true;
+    btn.classList.add("busy");
+    document.getElementById("recheckLabel").textContent = "模擬偵測中…";
+    var cards = Array.prototype.slice.call(document.querySelectorAll(".card"));
+    cards.forEach(function(c){ c.classList.add("checking"); });
+    cards.forEach(function(card, idx){
+      setTimeout(function(){
+        var p = PROJECTS[+card.dataset.i];
+        p.webMs = Math.max(120, Math.round(p.webMs * (0.82 + Math.random()*0.4)));
+        p.dbMs  = Math.max(3,   Math.round(p.dbMs  * (0.8  + Math.random()*0.45)));
+        card.querySelector(".web-ms").textContent = p.webMs + " ms（模擬）";
+        card.querySelector(".db-ms").textContent  = p.dbMs  + " ms（模擬）";
+        card.classList.remove("checking");
+        if(idx === cards.length-1){
+          btn.disabled = false;
+          btn.classList.remove("busy");
+          document.getElementById("recheckLabel").textContent = "模擬重新偵測";
+          updateSummary();
+        }
+      }, 260 + idx*170);
+    });
+  });
+
+  /* widget rows */
+  document.getElementById("wRows").innerHTML = PROJECTS.map(function(p){
+    return '<div class="w-row"><span class="dot ok"></span>' +
+      '<span class="nm">'+(p.env==="production"?"Prod":"Stg")+" · "+esc(p.name)+'</span>' +
+      '<span class="ms">'+p.webMs+' ms</span></div>';
+  }).join("");
+
+  render();
+</script>
+</body>
+</html>
