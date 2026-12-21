@@ -50,7 +50,7 @@ public partial class _20261218072420_AddProjectSetup : Migration
                 { 5, "staging", "LK 雲考勤", null, "LK · Staging · ngrok", "https://slstage.ap.ngrok.io/LKRIMSWeb/Auths/login1", "1.tcp.jp.ngrok.io,20629", "RIMS_Attendance", "SQL Server", true, new DateTime(2026, 12, 18, 7, 24, 20, DateTimeKind.Utc), new DateTime(2026, 12, 18, 7, 24, 20, DateTimeKind.Utc), "project-monitor-seed-5", false },
                 { 6, "staging", "SLBlazor", null, "SL · Staging · ngrok", "https://slstage.ap.ngrok.io/SLBlzWeb/Auths/login1", "1.tcp.jp.ngrok.io,20629", "SLBlazorDB", "SQL Server", true, new DateTime(2026, 12, 18, 7, 24, 20, DateTimeKind.Utc), new DateTime(2026, 12, 18, 7, 24, 20, DateTimeKind.Utc), "project-monitor-seed-6", false },
                 { 7, "staging", "HCCMS 報關系統", null, "HCCMS · Staging · ngrok", "https://slstage.ap.ngrok.io/HCCMSWeb/Auths/login2", "1.tcp.jp.ngrok.io,20629", "hccms", "SQL Server", true, new DateTime(2026, 12, 18, 7, 24, 20, DateTimeKind.Utc), new DateTime(2026, 12, 18, 7, 24, 20, DateTimeKind.Utc), "project-monitor-seed-7", false },
-                { 8, "staging", "Dashboard", null, "Dashboard · Staging", "https://dashboard.jkstage.cc/", @"C:\Data\MyProject\DB", "SQLite 資料庫檔", "SQLite", true, new DateTime(2026, 12, 18, 7, 24, 20, DateTimeKind.Utc), new DateTime(2026, 12, 18, 7, 24, 20, DateTimeKind.Utc), "project-monitor-seed-8", false },
+                { 8, "staging", "Dashboard", null, "Dashboard · Staging", "https://dashboard.jkstage.cc/", @"C:\Data\MyProject\DB\BackendDB.db", "BackendDB.db", "SQLite", true, new DateTime(2026, 12, 18, 7, 24, 20, DateTimeKind.Utc), new DateTime(2026, 12, 18, 7, 24, 20, DateTimeKind.Utc), "project-monitor-seed-8", false },
             });
 
         migrationBuilder.CreateIndex(

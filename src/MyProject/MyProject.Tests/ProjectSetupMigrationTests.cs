@@ -39,7 +39,7 @@ public sealed class ProjectSetupMigrationTests
                 ("staging", "LK 雲考勤", "LK · Staging · ngrok", "https://slstage.ap.ngrok.io/LKRIMSWeb/Auths/login1", "1.tcp.jp.ngrok.io,20629", "RIMS_Attendance", "SQL Server"),
                 ("staging", "SLBlazor", "SL · Staging · ngrok", "https://slstage.ap.ngrok.io/SLBlzWeb/Auths/login1", "1.tcp.jp.ngrok.io,20629", "SLBlazorDB", "SQL Server"),
                 ("staging", "HCCMS 報關系統", "HCCMS · Staging · ngrok", "https://slstage.ap.ngrok.io/HCCMSWeb/Auths/login2", "1.tcp.jp.ngrok.io,20629", "hccms", "SQL Server"),
-                ("staging", "Dashboard", "Dashboard · Staging", "https://dashboard.jkstage.cc/", @"C:\Data\MyProject\DB", "SQLite 資料庫檔", "SQLite"),
+                ("staging", "Dashboard", "Dashboard · Staging", "https://dashboard.jkstage.cc/", @"C:\Data\MyProject\DB\BackendDB.db", "BackendDB.db", "SQLite"),
             };
             Assert.Equal(
                 expected.OrderBy(x => x.Item1).ThenBy(x => x.Item2),

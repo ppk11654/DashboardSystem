@@ -24,7 +24,7 @@ public sealed class ProjectMonitorServiceTests
                 new() { Env = "staging", Name = "LK 雲考勤", Client = "LK · Staging · ngrok", Url = "https://slstage.ap.ngrok.io/LKRIMSWeb/Auths/login1", Server = "1.tcp.jp.ngrok.io,20629", Db = "RIMS_Attendance", DbType = "SQL Server" },
                 new() { Env = "staging", Name = "SLBlazor", Client = "SL · Staging · ngrok", Url = "https://slstage.ap.ngrok.io/SLBlzWeb/Auths/login1", Server = "1.tcp.jp.ngrok.io,20629", Db = "SLBlazorDB", DbType = "SQL Server" },
                 new() { Env = "staging", Name = "HCCMS 報關系統", Client = "HCCMS · Staging · ngrok", Url = "https://slstage.ap.ngrok.io/HCCMSWeb/Auths/login2", Server = "1.tcp.jp.ngrok.io,20629", Db = "hccms", DbType = "SQL Server" },
-                new() { Env = "staging", Name = "Dashboard", Client = "Dashboard · Staging", Url = "https://dashboard.jkstage.cc/", Server = @"C:\Data\MyProject\DB", Db = "SQLite 資料庫檔", DbType = "SQLite" },
+                new() { Env = "staging", Name = "Dashboard", Client = "Dashboard · Staging", Url = "https://dashboard.jkstage.cc/", Server = @"C:\Data\MyProject\DB\BackendDB.db", Db = "BackendDB.db", DbType = "SQLite" },
             ]);
     }
 
