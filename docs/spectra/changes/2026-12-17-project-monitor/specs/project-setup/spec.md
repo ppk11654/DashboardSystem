@@ -74,3 +74,19 @@ The system SHALL read current saved, enabled, non-deleted project settings for t
 - **GIVEN** an administrator has disabled a saved project setting
 - **WHEN** an administrator loads or refreshes `/project-monitor`
 - **THEN** the disabled setting is excluded from the project list, shared server summary, and detection results
+
+### Requirement: Maintain HTTP request settings
+The system SHALL persist the HTTP method, optional JSON request body, and whether a HongTu signature is required for each monitored target. Database fields SHALL be optional for HTTP-only targets, which SHALL be excluded from database detection and shared database summaries.
+
+#### Scenario: Create an HTTP-only API target
+- **WHEN** an administrator saves a valid HTTP API target with no database endpoint
+- **THEN** the system persists its HTTP method, request body, and signature setting
+- **AND** the target appears in HTTP detection results but not database detection summaries
+
+#### Scenario: Reject unsupported request settings
+- **WHEN** an administrator submits an unsupported HTTP method or malformed JSON request body
+- **THEN** the system returns a validation error without changing the saved record
+
+#### Scenario: Keep API signing secrets outside project settings
+- **WHEN** an administrator creates, views, updates, or deletes an API target
+- **THEN** project setup records and API responses contain no signing secret fields

@@ -10,7 +10,12 @@ namespace MyProject.Tests;
 /// <summary>專案監控儀表板偵測服務的單元測試。</summary>
 public sealed class ProjectMonitorServiceTests
 {
-    private static ProjectMonitorOptions TestOptions() => new() { HttpTimeoutSeconds = 2, DbTimeoutSeconds = 2 };
+    private static ProjectMonitorOptions TestOptions() => new()
+    {
+        HttpTimeoutSeconds = 2,
+        DbTimeoutSeconds = 2,
+        Hongtu = new HongtuApiSigningOptions { AppKey = "test-app", SecretKey = "test-secret" },
+    };
 
     private sealed class TestSetupReader : IProjectSetupMonitorReader
     {
@@ -25,6 +30,10 @@ public sealed class ProjectMonitorServiceTests
                 new() { Env = "staging", Name = "SLBlazor", Client = "SL · Staging · ngrok", Url = "https://slstage.ap.ngrok.io/SLBlzWeb/Auths/login1", Server = "1.tcp.jp.ngrok.io,20629", Db = "SLBlazorDB", DbType = "SQL Server" },
                 new() { Env = "staging", Name = "HCCMS 報關系統", Client = "HCCMS · Staging · ngrok", Url = "https://slstage.ap.ngrok.io/HCCMSWeb/Auths/login2", Server = "1.tcp.jp.ngrok.io,20629", Db = "hccms", DbType = "SQL Server" },
                 new() { Env = "staging", Name = "Dashboard", Client = "Dashboard · Staging", Url = "https://dashboard.jkstage.cc/", Server = @"C:\Data\MyProject\DB\BackendDB.db", Db = "BackendDB.db", DbType = "SQLite" },
+                new() { Env = "staging", Name = "HongTu 人員 API", Client = "HongTu · Staging VPN", Url = "http://192.168.1.2/v1/api/person/list", HttpMethod = "POST", RequestBody = "{\"pageNum\":1,\"pageSize\":1}", UseHongtuSignature = true },
+                new() { Env = "staging", Name = "HongTu 設備 API", Client = "HongTu · Staging VPN", Url = "http://192.168.1.2/v1/api/device/list", HttpMethod = "POST", RequestBody = "{\"pageNum\":1,\"pageSize\":1}", UseHongtuSignature = true },
+                new() { Env = "staging", Name = "HongTu 考勤明細 API", Client = "HongTu · Staging VPN", Url = "http://192.168.1.2/v1/api/attendance/detail/page", HttpMethod = "POST", RequestBody = "{\"pageNum\":1,\"pageSize\":1,\"startDate\":\"{{todayStartUnixMs}}\",\"endDate\":\"{{todayEndUnixMs}}\"}", UseHongtuSignature = true },
+                new() { Env = "staging", Name = "HongTu 日考勤統計 API", Client = "HongTu · Staging VPN", Url = "http://192.168.1.2/v1/api/attendance/person/statistic/day/list", HttpMethod = "POST", RequestBody = "{\"pageNum\":1,\"pageSize\":1,\"startTime\":\"{{today}}\",\"endTime\":\"{{today}}\"}", UseHongtuSignature = true },
             ]);
     }
 
@@ -57,6 +66,58 @@ public sealed class ProjectMonitorServiceTests
 
         Assert.False(isNormal);
         Assert.NotNull(errorMessage);
+    }
+
+    [Fact]
+    public async Task DetectHttp_簽章_POST_應送出本文及新簽章並回傳狀態碼()
+    {
+        var handler = StubHttpMessageHandler.Json(HttpStatusCode.OK, "{\"code\":0}");
+        var factory = new StubHttpClientFactory(handler);
+        var timeProvider = new ManualTimeProvider(new DateTimeOffset(2026, 12, 22, 1, 0, 0, TimeSpan.Zero));
+        var service = new ProjectMonitorService(factory, timeProvider, Microsoft.Extensions.Options.Options.Create(TestOptions()), new TestSetupReader());
+        const string body = "{\"pageNum\":1,\"pageSize\":1,\"startTime\":\"{{today}}\",\"endTime\":\"{{today}}\"}";
+
+        var result = await service.DetectHttpAsync("http://192.168.1.2/v1/api/person/list", "POST", body, true, CancellationToken.None);
+
+        Assert.True(result.IsNormal);
+        Assert.Equal(200, result.StatusCode);
+        Assert.Null(result.ErrorMessage);
+        Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Post, handler.Requests[0].Method);
+        Assert.Contains("\"startTime\":\"2026-12-22\"", handler.RequestBodies[0]);
+        Assert.Contains("cappkey", handler.Requests[0].Headers.Select(x => x.Key));
+        Assert.Contains("ctimestamp", handler.Requests[0].Headers.Select(x => x.Key));
+        Assert.Contains("cnonce", handler.Requests[0].Headers.Select(x => x.Key));
+        Assert.Contains("csign", handler.Requests[0].Headers.Select(x => x.Key));
+        Assert.NotEmpty(handler.Requests[0].Headers.GetValues("csign").Single());
+    }
+
+    [Fact]
+    public async Task DetectHttp_非成功回應_應顯示狀態碼及錯誤訊息()
+    {
+        var handler = StubHttpMessageHandler.Json(HttpStatusCode.Unauthorized, "{\"message\":\"signature expired\"}");
+        var service = new ProjectMonitorService(new StubHttpClientFactory(handler), new ManualTimeProvider(DateTimeOffset.UtcNow), Microsoft.Extensions.Options.Options.Create(TestOptions()), new TestSetupReader());
+
+        var result = await service.DetectHttpAsync("http://192.168.1.2/v1/api/person/list", "POST", "{}", true, CancellationToken.None);
+
+        Assert.False(result.IsNormal);
+        Assert.Equal(401, result.StatusCode);
+        Assert.Contains("signature expired", result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task DetectHttp_缺少簽章設定_不送請求並回設定錯誤()
+    {
+        var handler = StubHttpMessageHandler.Json(HttpStatusCode.OK, "ok");
+        var options = Microsoft.Extensions.Options.Options.Create(new ProjectMonitorOptions { Hongtu = new HongtuApiSigningOptions() });
+        var service = new ProjectMonitorService(new StubHttpClientFactory(handler), new ManualTimeProvider(DateTimeOffset.UtcNow), options, new TestSetupReader());
+
+        var result = await service.DetectHttpAsync("http://192.168.1.2/v1/api/person/list", "POST", "{}", true, CancellationToken.None);
+
+        Assert.False(result.IsNormal);
+        Assert.Null(result.StatusCode);
+        Assert.Contains("簽章", result.ErrorMessage);
+        Assert.Empty(handler.Requests);
     }
 
     [Fact]
@@ -177,7 +238,7 @@ public sealed class ProjectMonitorServiceTests
 
         var dto = await service.DetectAsync(CancellationToken.None);
 
-        Assert.Equal(8, dto.Items.Count);
+        Assert.Equal(12, dto.Items.Count);
         Assert.All(dto.Items, item =>
         {
             Assert.False(string.IsNullOrWhiteSpace(item.Env));

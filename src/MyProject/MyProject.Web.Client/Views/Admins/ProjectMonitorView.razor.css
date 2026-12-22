@@ -342,6 +342,11 @@
     border-bottom: 1px solid var(--app-line);
 }
 
+.project-monitor-row.is-api {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr);
+}
+
 .project-monitor-row:last-child {
     border-bottom: 0;
 }
@@ -384,6 +389,13 @@
     text-decoration: none;
 }
 
+.project-monitor-row-main code {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .project-monitor-row-main a:hover,
 .project-monitor-external:hover {
     color: var(--app-accent);
@@ -417,6 +429,18 @@
     color: var(--app-muted);
     font-size: 0.68rem;
     font-weight: 500;
+}
+
+.project-monitor-row.is-api .project-monitor-status {
+    grid-column: 2;
+    align-items: flex-start;
+    max-width: 100%;
+    white-space: normal;
+}
+
+.project-monitor-row.is-api .project-monitor-error {
+    overflow-wrap: anywhere;
+    text-align: left;
 }
 
 .project-monitor-external {

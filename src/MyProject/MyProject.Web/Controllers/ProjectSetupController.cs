@@ -42,6 +42,13 @@ public class ProjectSetupController : ControllerBase
     internal static readonly IReadOnlyList<ExportColumn<ProjectSetupAdapterModel>> ExportColumns =
     [
         new("名稱", x => x.Name, Width: 24),
+        new("HTTP Method", x => x.HttpMethod, Width: 12),
+        new("URL", x => x.Url, Width: 40),
+        new("JSON 本文", x => x.RequestBody, Width: 48),
+        new("HongTu 簽章", x => x.UseHongtuSignature, Width: 14),
+        new("資料庫端點", x => x.Server, Width: 28),
+        new("資料庫名稱", x => x.Db, Width: 20),
+        new("資料庫類型", x => x.DbType, Width: 16),
         new("描述", x => x.Description, Width: 40),
         new("啟用", x => x.IsEnabled, Width: 8),
         new("建立時間", x => x.CreatedAt, TabularExport.DateTimeFormat, 18),

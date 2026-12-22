@@ -70,3 +70,24 @@ The system SHALL send `Accept-Language: zh-TW` with website detection requests s
 - **THEN** the request includes `Accept-Language: zh-TW`
 - **AND** the website status reflects the HTTP response received with that request context
 
+
+### Requirement: Signed HTTP API monitoring
+The system SHALL allow each monitored target to configure an HTTP method and optional JSON request body. Signed HongTu API probes SHALL generate a fresh request signature from the configured request body and the server-side signing key for each request. The signing key SHALL be read from server environment configuration and SHALL NOT be stored in project setup records or returned by APIs. HTTP detection SHALL expose the received status code and a bounded response error summary.
+
+#### Scenario: Detect a signed API using a current signature
+- **GIVEN** a monitored API target is configured with a POST URL, JSON request body, and HongTu signing enabled
+- **WHEN** the administrator runs monitoring
+- **THEN** the system sends the configured JSON request with a newly generated timestamp, nonce, and signature
+- **AND** the result shows the HTTP status code, response time, and a bounded error summary when the response is not successful
+- **AND** the configured signing key is not persisted or returned
+
+#### Scenario: Missing signing configuration
+- **GIVEN** a signed API target is configured but server signing configuration is missing
+- **WHEN** the administrator runs monitoring
+- **THEN** the API result is abnormal with a configuration error and no request is sent
+
+#### Scenario: Probe read-only HongTu API targets through the VPN
+- **GIVEN** the Staging IIS host is connected to Smart VPN Client
+- **WHEN** monitoring runs for the configured HongTu API list endpoints
+- **THEN** each probe uses its configured POST body and receives a fresh signature
+- **AND** date placeholders in read-only attendance query bodies resolve to the current local date or its start/end timestamps

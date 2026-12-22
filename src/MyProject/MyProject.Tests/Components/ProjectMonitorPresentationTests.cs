@@ -41,22 +41,26 @@ public sealed class ProjectMonitorPresentationTests : ComponentTestBase
         var view = Render<ProjectMonitorView>();
 
         view.WaitForAssertion(() => Assert.Equal(4, view.FindAll(".project-monitor-stat").Count));
-        Assert.Contains("3", view.Find("[data-stat='projects']").TextContent, StringComparison.Ordinal);
-        Assert.Contains("2 / 3", view.Find("[data-stat='websites']").TextContent, StringComparison.Ordinal);
-        Assert.Contains("200 ms", view.Find("[data-stat='websites']").TextContent, StringComparison.Ordinal);
+        Assert.Contains("4", view.Find("[data-stat='projects']").TextContent, StringComparison.Ordinal);
+        Assert.Contains("2 / 4", view.Find("[data-stat='websites']").TextContent, StringComparison.Ordinal);
+        Assert.Contains("181 ms", view.Find("[data-stat='websites']").TextContent, StringComparison.Ordinal);
         Assert.Contains("2 / 3", view.Find("[data-stat='databases']").TextContent, StringComparison.Ordinal);
-        Assert.Contains("0 / 3", view.Find("[data-stat='schedules']").TextContent, StringComparison.Ordinal);
-        Assert.Equal(3, view.FindAll(".project-monitor-card").Count);
+        Assert.Contains("0 / 4", view.Find("[data-stat='schedules']").TextContent, StringComparison.Ordinal);
+        Assert.Equal(4, view.FindAll(".project-monitor-card").Count);
         Assert.Contains(view.FindAll(".project-monitor-environment-header"), x => x.TextContent.Contains("Production 正式環境", StringComparison.Ordinal));
         Assert.Contains(view.FindAll(".project-monitor-environment-header"), x => x.TextContent.Contains("Staging 測試環境", StringComparison.Ordinal));
         Assert.Contains("10:00:00", view.Find(".project-monitor-checked-at").TextContent, StringComparison.Ordinal);
         Assert.Equal("/project-setup", view.Find(".project-monitor-setup-link").GetAttribute("href"));
         Assert.Contains("專案監控設定", view.Find(".project-monitor-setup-link").TextContent, StringComparison.Ordinal);
         Assert.Contains("正常", view.Find("[data-project='LK 雲考勤'] .project-monitor-website-status").TextContent, StringComparison.Ordinal);
+        Assert.Contains("HTTP 200", view.Find("[data-project='LK 雲考勤'] .project-monitor-website-status").TextContent, StringComparison.Ordinal);
         Assert.Contains("100 ms", view.Find("[data-project='LK 雲考勤'] .project-monitor-website-status").TextContent, StringComparison.Ordinal);
         Assert.Contains("異常", view.Find("[data-project='SL 薪資'] .project-monitor-database-status").TextContent, StringComparison.Ordinal);
         Assert.Contains("未設定", view.Find("[data-project='LK 雲考勤'] .project-monitor-schedule").TextContent, StringComparison.Ordinal);
         Assert.DoesNotContain("模擬", view.Markup, StringComparison.Ordinal);
+        Assert.Contains("is-api", view.Find("[data-project='HongTu API'] .project-monitor-row").ClassName, StringComparison.Ordinal);
+        Assert.Contains("signature invalid", view.Find("[data-project='HongTu API'] .project-monitor-website-status").TextContent, StringComparison.Ordinal);
+        Assert.Empty(view.FindAll("[data-project='HongTu API'] .project-monitor-database-status"));
     }
 
     // spectra-scenario: project-monitor / View shared database servers
@@ -74,7 +78,7 @@ public sealed class ProjectMonitorPresentationTests : ComponentTestBase
     public void EnvironmentFilterAndSearch_ShouldApplyTogetherAcrossProjectAndDatabaseFields()
     {
         var view = Render<ProjectMonitorView>();
-        view.WaitForAssertion(() => Assert.Equal(3, view.FindAll(".project-monitor-card").Count));
+        view.WaitForAssertion(() => Assert.Equal(4, view.FindAll(".project-monitor-card").Count));
 
         view.Find("[data-filter='Production']").Click();
         view.Find("#project-monitor-search").Input("Payroll");
@@ -88,7 +92,7 @@ public sealed class ProjectMonitorPresentationTests : ComponentTestBase
     public void NoMatchingProject_ShouldShowEmptyResultInsteadOfCards()
     {
         var view = Render<ProjectMonitorView>();
-        view.WaitForAssertion(() => Assert.Equal(3, view.FindAll(".project-monitor-card").Count));
+        view.WaitForAssertion(() => Assert.Equal(4, view.FindAll(".project-monitor-card").Count));
 
         view.Find("#project-monitor-search").Input("missing-project");
 
@@ -101,7 +105,7 @@ public sealed class ProjectMonitorPresentationTests : ComponentTestBase
     public async Task Refresh_ShouldRequestLiveResultsAndRenderTheirStatusesAndResponseTimes()
     {
         var view = Render<ProjectMonitorView>();
-        view.WaitForAssertion(() => Assert.Equal(3, view.FindAll(".project-monitor-card").Count));
+        view.WaitForAssertion(() => Assert.Equal(4, view.FindAll(".project-monitor-card").Count));
         Assert.Equal(1, handler.RequestCount);
 
         handler.SetItems(Items(webMs: 456, firstWebIsNormal: false), new DateTime(2026, 12, 18, 10, 5, 0));
@@ -115,9 +119,10 @@ public sealed class ProjectMonitorPresentationTests : ComponentTestBase
 
     private static IReadOnlyList<ProjectMonitorResultDto> Items(int webMs = 100, bool firstWebIsNormal = true) =>
     [
-        new("Production", "LK 雲考勤", "LK Production", "https://site.example.test/login", "db.example.test", "Attendance", "SQL Server", firstWebIsNormal, webMs, null, true, 38, null),
-        new("Production", "SL 薪資", "SL Production", "https://payroll.example.test", "db.example.test", "Payroll", "SQL Server", true, 200, null, false, 50, "unavailable"),
-        new("Staging", "Dashboard", "SL Staging", "https://staging.example.test", "sqlite.db", "Dashboard", "SQLite", false, 300, "unavailable", true, 5, null),
+        new("Production", "LK 雲考勤", "LK Production", "https://site.example.test/login", "GET", "db.example.test", "Attendance", "SQL Server", firstWebIsNormal, webMs, firstWebIsNormal ? 200 : 503, firstWebIsNormal ? null : "HTTP 503", true, true, 38, null),
+        new("Production", "SL 薪資", "SL Production", "https://payroll.example.test", "GET", "db.example.test", "Payroll", "SQL Server", true, 200, 200, null, true, false, 50, "unavailable"),
+        new("Staging", "Dashboard", "SL Staging", "https://staging.example.test", "GET", "sqlite.db", "Dashboard", "SQLite", false, 300, null, "unavailable", true, true, 5, null),
+        new("Staging", "HongTu API", "HongTu · Staging VPN", "http://192.168.1.2/v1/api/person/list", "POST", "", "", "", false, 124, 401, "HTTP 401: signature invalid", false, true, 0, null),
     ];
 
     private sealed class MonitorHandler : HttpMessageHandler

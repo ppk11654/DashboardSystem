@@ -77,6 +77,29 @@ public sealed class ProjectSetupServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task HttpOnlyApiTarget_ShouldPersistRequestSettingsWithoutDatabase()
+    {
+        var model = new ProjectSetupAdapterModel
+        {
+            Env = "staging",
+            Name = "HongTu API",
+            Client = "HongTu · Staging VPN",
+            Url = "http://192.168.1.2/v1/api/person/list",
+            HttpMethod = "POST",
+            RequestBody = "{\"pageNum\":1,\"pageSize\":1}",
+            UseHongtuSignature = true,
+        };
+
+        Assert.True((await Service().AddAsync(model)).Success);
+        var saved = await SingleAsync(model.Id);
+
+        Assert.Equal("POST", saved.HttpMethod);
+        Assert.Equal(model.RequestBody, saved.RequestBody);
+        Assert.True(saved.UseHongtuSignature);
+        Assert.Empty(saved.DbType);
+    }
+
+    [Fact]
     public async Task DuplicateName_ShouldBeRejected_IgnoringCaseAndSpaces()
     {
         var service = Service();

@@ -54,8 +54,16 @@
 
 ## 9. 所有者驗收
 
-- [ ] 9.1 [after: 8.7] 管理員在 `/project-setup` 新增、修改、刪除監控目標並回到 `/project-monitor`；verification: 總覽與下一次偵測反映已保存的網站／資料庫端點，重新載入後設定仍存在，且頁面及清單沒有資料庫帳密
+- [x] 9.1 [after: 8.7] 管理員在 `/project-setup` 新增、修改、刪除監控目標並回到 `/project-monitor`；verification: 總覽與下一次偵測反映已保存的網站／資料庫端點，重新載入後設定仍存在，且頁面及清單沒有資料庫帳密
 
 
 
 
+
+## 10. Signed VPN API monitoring
+
+- [ ] 10.1 [after: 8.7] Extend project setup persistence, DTOs, API validation, and the `/project-setup` form with HTTP method, optional JSON request body, HongTu signature toggle, and optional database fields for HTTP-only targets; add and test the SQLite migration. Verification: model/CRUD tests cover GET defaults, valid POST JSON, invalid method/JSON, and HTTP-only records excluded from DB summaries (spec: Maintain HTTP request settings).
+- [ ] 10.2 [after: 10.1] Implement HTTP method-aware detection, fresh HongTu request signatures from server-only environment configuration, current-date placeholders for attendance requests, and status-code/error-summary results; seed four Staging read-only HongTu API targets from the observed person, device, attendance-detail, and daily-statistic list endpoints. Verification: service tests assert POST body and signature headers, current date resolution, HTTP status/error output, missing-secret behavior, and no database probe for API-only targets (spec: Signed HTTP API monitoring).
+- [ ] 10.3 [after: 10.2] Update the `/project-monitor` card and summary to label API targets, show response status codes and safe error summaries, and keep database counts based only on configured databases. Verification: presentation tests cover API status and database summary counts (spec: Signed HTTP API monitoring; spec: Project monitor dashboard presentation).
+- [ ] 10.4 [after: 10.3] Update project setup and monitor help, user guide, changelog, and `appsettings.json` Patch; document Staging IIS environment variable names for HongTu AppKey and SecretKey without including their values. Verification: docs encoding check and `pwsh ./scripts/Invoke-QualityGate.ps1` pass; version Patch increments by one (spec: Maintain HTTP request settings; spec: Signed HTTP API monitoring).
+- [ ] 10.5 [after: 10.4] Verify the deployed Staging IIS host can reach `192.168.1.2` over Smart VPN and that each seeded API probe returns an observable HTTP status; inspect the dashboard for status and error details. Verification: the Staging monitor shows live results for all four API targets and the signed keys do not appear in UI/API responses or logs (spec: Signed HTTP API monitoring).

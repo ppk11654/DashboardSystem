@@ -27,7 +27,7 @@ public sealed class ProjectMonitorControllerTests : IClassFixture<ApiTestApplica
     }
 
     [Fact]
-    public async Task 管理員呼叫_應回_200_並回傳八個受監控專案()
+    public async Task 管理員呼叫_應回_200_並回傳十二個受監控專案()
     {
         using var client = factory.CreateClient();
         await AuthorizeAdminAsync(client);
@@ -41,7 +41,7 @@ public sealed class ProjectMonitorControllerTests : IClassFixture<ApiTestApplica
         var result = JsonSerializer.Deserialize<ApiResult<ProjectMonitorDto>>(json, JsonOptions);
         Assert.NotNull(result);
         Assert.True(result.Success, result.Message);
-        Assert.Equal(8, result.Data!.Items.Count);
+        Assert.Equal(12, result.Data!.Items.Count);
         Assert.NotEqual(default, result.Data.DetectedAtLocal);
     }
 

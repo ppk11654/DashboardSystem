@@ -25,7 +25,7 @@ public sealed class ProjectSetupContractTests
             typeof(ProjectSetupDto),
             typeof(ProjectSetupAdapterModel),
         };
-        var expectedProperties = new[] { "Env", "Name", "Client", "Url", "Server", "Db", "DbType" };
+        var expectedProperties = new[] { "Env", "Name", "Client", "Url", "Server", "Db", "DbType", "HttpMethod", "RequestBody", "UseHongtuSignature" };
         var forbiddenProperties = new[] { "Username", "UserName", "Password", "ConnectionString" };
 
         foreach (var type in types)

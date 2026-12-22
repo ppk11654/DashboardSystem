@@ -8,7 +8,7 @@
 - **解決什麼問題**：集中維護監控頁使用的專案網站網址與資料庫端點，改動後可由監控頁重新偵測。
 - **誰會用到**：負責維護這份資料的同仁或系統管理員。
 - **它在系統的哪個位置**：左側選單「專案管理 › 專案監控設定」。
-- **開始前要準備**：準備環境、名稱、顯示標籤、完整網站 URL、資料庫伺服器／端點、資料庫名稱及類型。
+- **開始前要準備**：準備環境、名稱、顯示標籤、完整 HTTP URL 與 GET／POST 方法；POST 可填 JSON 本文。資料庫資訊可留空，若填寫就要完整。
 - **做完會得到**：監控頁下次載入或重新偵測時使用最新啟用中的設定；停用或刪除的設定不再偵測。
 - **它不做什麼**：不保存資料庫帳號、密碼或連線字串；SQL Server／Azure SQL 僅檢查 TCP 端點可達性。
 
@@ -84,10 +84,13 @@
 | 環境 | 目標所屬環境。 | Production、Staging | 必填；同一環境內名稱不可重複。 |
 | 名稱 | 專案名稱。 | LK 企業入口 | 必填，最長 100 字元。 |
 | 顯示標籤 | 卡片顯示的客戶或產品標籤。 | LK · Production | 必填。 |
-| 網站 URL | 監控時發出 HTTP GET 的網址。 | https://example.com/login | 必填，需為有效的完整網址；直接填能正常回應的頁面。 |
-| 資料庫伺服器／端點 | 資料庫主機與連接埠，或 SQLite 資料庫檔案的完整路徑。 | `C:\Data\MyProject\DB\BackendDB.db` | 必填；SQLite 必須指向 `.db` 檔案，不能只填資料夾。 |
-| 資料庫名稱 | 目標資料庫名稱或 SQLite 檔名。 | `BackendDB.db` | 必填。 |
-| 資料庫類型 | 監控方式使用的資料庫類型。 | SQL Server、Azure SQL、SQLite | 必填，從選單選擇。 |
+| 網站 URL | 監控時發出的 HTTP 網址。 | `https://example.com/login` | 必填，需為有效的完整網址。 |
+| HTTP Method | HTTP 偵測使用 GET 或 POST。 | GET、POST | 必填。 |
+| JSON 本文 | POST 請求本文；日期可用 `{{today}}`、`{{todayStartUnixMs}}`、`{{todayEndUnixMs}}`。 | `{"pageNum":1,"pageSize":1}` | 選填；只能是合法 JSON，且只適用 POST。 |
+| HongTu 簽章 | 是否為 POST 請求動態加入簽章標頭。 | 啟用／停用 | 選填；AppKey 與 SecretKey 必須設在伺服器環境變數，不要存進資料庫。 |
+| 資料庫伺服器／端點 | 資料庫主機與連接埠，或 SQLite 資料庫檔案的完整路徑。 | `C:\Data\MyProject\DB\BackendDB.db` | HTTP-only 目標可留空；有填資料庫設定時，三個資料庫欄位都必須完整。SQLite 必須指向 `.db` 檔案。 |
+| 資料庫名稱 | 目標資料庫名稱或 SQLite 檔名。 | `BackendDB.db` | HTTP-only 目標可留空。 |
+| 資料庫類型 | 監控方式使用的資料庫類型。 | SQL Server、Azure SQL、SQLite | HTTP-only 目標可留空。 |
 | 啟用狀態 | 是否納入監控。 | 啟用 | 停用後保留設定，但不列入監控。 |
 | 描述 | 補充說明。 | （依實際資料） | 選填，最長 2000 字元。 |
 

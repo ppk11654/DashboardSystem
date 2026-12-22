@@ -58,3 +58,13 @@
 
 建立 SQLite migration 與既有八筆目標資料。部署後設定頁與監控頁共用同一資料來源；回滾程式版本前先備份資料庫，migration 回退不得默默刪除管理員新增的設定。若框架不支援安全降版，採向前修復版本，不手動刪除目標資料。
 
+
+## Staging HongTu API probes
+
+Project setup will describe each probe with an HTTP method, optional JSON body, and a signature flag. Existing website targets continue using GET with no body. HTTP-only targets may omit database details and are left out of database detection and server summaries. The monitor server generates the vendor signature for each signed request using AppKey and SecretKey loaded from environment configuration; neither key is saved in SQLite, returned by setup APIs, nor included in logs. The four observed read-only list APIs are seeded as Staging targets. Attendance request bodies use date placeholders resolved at probe time so signatures always match the fresh body.
+
+Monitor result DTOs include HTTP status and a bounded response error excerpt. The dashboard labels API targets and displays those details alongside response time. The staging IIS machine's VPN route is a deployment prerequisite; the user confirmed it is the connected Smart VPN host.
+
+In scope: HTTP method/body configuration, signed API detection, four Staging targets, result UI, tests, migration, and deployment documentation for environment variables.
+
+Out of scope: storing API credentials in project records, sending mutations to HongTu, and attempting to establish or manage the Smart VPN connection from the application.

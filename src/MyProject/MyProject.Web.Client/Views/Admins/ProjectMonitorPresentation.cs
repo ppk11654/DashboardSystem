@@ -7,6 +7,7 @@ public sealed record ProjectMonitorSummary(
     int WebsiteNormalCount,
     int WebsiteAverageResponseTimeMs,
     int DatabaseNormalCount,
+    int DatabaseConfiguredCount,
     int ConfiguredScheduleCount);
 
 public sealed record ProjectMonitorServerSummary(string Server, int ProjectCount);
@@ -20,12 +21,13 @@ public static class ProjectMonitorPresentation
             items.Count,
             items.Count(x => x.WebIsNormal),
             websiteAverage,
-            items.Count(x => x.DbIsNormal),
+            items.Count(x => x.DbIsNormal && x.DbIsConfigured),
+            items.Count(x => x.DbIsConfigured),
             0);
     }
 
     public static IReadOnlyList<ProjectMonitorServerSummary> SummarizeServers(IReadOnlyCollection<ProjectMonitorResultDto> items) =>
-        items.GroupBy(x => x.Server, StringComparer.OrdinalIgnoreCase)
+        items.Where(x => x.DbIsConfigured).GroupBy(x => x.Server, StringComparer.OrdinalIgnoreCase)
             .Select(group => new ProjectMonitorServerSummary(group.Key, group.Count()))
             .OrderByDescending(x => x.ProjectCount)
             .ThenBy(x => x.Server, StringComparer.OrdinalIgnoreCase)

@@ -53,7 +53,7 @@ else
                 加欄位時一起加 Width 並更新 ScrollX，見 docs/architecture/介面視覺設計規範.md §4.2。
             *@
             <Table TItem="ProjectSetupAdapterModel"
-                   ScrollX="1990"
+                   ScrollX="2110"
                    RemoteDataSource="true"
                    DataSource="@records"
                    OnChange="OnTableChange"
@@ -75,6 +75,7 @@ else
                 <Column TData="string" DataIndex="@nameof(ProjectSetupAdapterModel.Name)" Title="名稱" Width="170" Ellipsis Sortable />
                 <Column TData="string" DataIndex="@nameof(ProjectSetupAdapterModel.Client)" Title="顯示標籤" Width="190" Ellipsis />
                 <Column TData="string" DataIndex="@nameof(ProjectSetupAdapterModel.Url)" Title="網站 URL" Width="300" Ellipsis />
+                <Column TData="string" DataIndex="@nameof(ProjectSetupAdapterModel.HttpMethod)" Title="HTTP Method" Width="120" Ellipsis />
                 <Column TData="string" DataIndex="@nameof(ProjectSetupAdapterModel.Server)" Title="資料庫伺服器／端點" Width="210" Ellipsis />
                 <Column TData="string" DataIndex="@nameof(ProjectSetupAdapterModel.Db)" Title="資料庫名稱" Width="170" Ellipsis />
                 <Column TData="string" DataIndex="@nameof(ProjectSetupAdapterModel.DbType)" Title="資料庫類型" Width="130" Ellipsis />
@@ -178,17 +179,32 @@ else
                         <Input @bind-Value="CurrentRecord.Url" Placeholder="https://example.com/login" />
                         <ValidationMessage For="() => CurrentRecord.Url" />
                     </FormItem>
+                    <FormItem Label="HTTP Method" Required>
+                        <Select TItem="string" TItemValue="string" @bind-Value="CurrentRecord.HttpMethod" Style="width: 100%;">
+                            <SelectOption TItemValue="string" TItem="string" Value="@("GET")" Label="GET" />
+                            <SelectOption TItemValue="string" TItem="string" Value="@("POST")" Label="POST" />
+                        </Select>
+                        <ValidationMessage For="() => CurrentRecord.HttpMethod" />
+                    </FormItem>
+                    <FormItem Label="JSON 本文" Class="form-field-full">
+                        <TextArea @bind-Value="CurrentRecord.RequestBody" Rows="4" Placeholder="POST 請求的 JSON 本文；可使用日期替換欄位" />
+                        <ValidationMessage For="() => CurrentRecord.RequestBody" />
+                    </FormItem>
+                    <FormItem Label="HongTu 簽章">
+                        <Switch @bind-Value="CurrentRecord.UseHongtuSignature" CheckedChildren="啟用" UnCheckedChildren="停用" />
+                    </FormItem>
                 </FormSection>
                 <FormSection Title="資料庫">
-                    <FormItem Label="資料庫伺服器／端點" Required>
+                    <p class="form-section-help">HTTP API 監控可留空；填寫資料庫資訊時，三個欄位都必須完整。</p>
+                    <FormItem Label="資料庫伺服器／端點">
                         <Input @bind-Value="CurrentRecord.Server" Placeholder="主機名稱,埠號" />
                         <ValidationMessage For="() => CurrentRecord.Server" />
                     </FormItem>
-                    <FormItem Label="資料庫名稱" Required>
+                    <FormItem Label="資料庫名稱">
                         <Input @bind-Value="CurrentRecord.Db" Placeholder="請輸入資料庫名稱" />
                         <ValidationMessage For="() => CurrentRecord.Db" />
                     </FormItem>
-                    <FormItem Label="資料庫類型" Required>
+                    <FormItem Label="資料庫類型">
                         <Select TItem="string" TItemValue="string" @bind-Value="CurrentRecord.DbType" Style="width: 100%;">
                             <SelectOption TItemValue="string" TItem="string" Value="@("SQL Server")" Label="SQL Server" />
                             <SelectOption TItemValue="string" TItem="string" Value="@("Azure SQL")" Label="Azure SQL" />

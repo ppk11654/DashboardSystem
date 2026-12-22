@@ -15,7 +15,7 @@ partial class BackendDBContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218072420_AddProjectSetup";
+    public override string LastMigrationId => "20261222090000_AddSignedHongtuApiMonitor";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1034,6 +1034,11 @@ partial class BackendDBContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(50)
                     .HasColumnType("TEXT");
 
+                b.Property<string>("HttpMethod")
+                    .IsRequired()
+                    .HasMaxLength(10)
+                    .HasColumnType("TEXT");
+
                 b.Property<DateTime?>("DeletedAt")
                     .HasColumnType("TEXT");
 
@@ -1059,6 +1064,10 @@ partial class BackendDBContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(200)
                     .HasColumnType("TEXT");
 
+                b.Property<string>("RequestBody")
+                    .HasMaxLength(4000)
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("Server")
                     .IsRequired()
                     .HasMaxLength(255)
@@ -1071,6 +1080,9 @@ partial class BackendDBContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasMaxLength(2048)
                     .HasColumnType("TEXT");
+
+                b.Property<bool>("UseHongtuSignature")
+                    .HasColumnType("INTEGER");
 
                 b.HasKey("Id");
 

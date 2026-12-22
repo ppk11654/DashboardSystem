@@ -138,6 +138,39 @@ public sealed class ProjectSetupApiTests : IClassFixture<ApiTestApplicationFacto
         Assert.Empty(search.Items);
     }
 
+    [Fact]
+    public async Task HttpOnlySignedPostTarget_ShouldSaveWithoutDatabaseFields()
+    {
+        using var client = await SignedInClientAsync(await AddUserAsync(isAdmin: true));
+        var target = NewSetting(Unique("HongTu API"), "staging");
+        target.Url = "http://192.168.1.2/v1/api/person/list";
+        target.Server = string.Empty;
+        target.Db = string.Empty;
+        target.DbType = string.Empty;
+        target.HttpMethod = "POST";
+        target.RequestBody = "{\"pageNum\":1,\"pageSize\":1}";
+        target.UseHongtuSignature = true;
+
+        var saved = await SendAsync<ProjectSetupDto>(client, HttpMethod.Post, BaseUrl, target);
+
+        Assert.Equal("POST", saved.HttpMethod);
+        Assert.Equal(target.RequestBody, saved.RequestBody);
+        Assert.True(saved.UseHongtuSignature);
+        Assert.Empty(saved.DbType);
+        Assert.Contains(await ReadMonitorProjectsAsync(), x => x.Name == target.Name && !x.DbIsConfigured);
+    }
+
+    [Fact]
+    public async Task InvalidJsonRequestBody_ShouldReturn400()
+    {
+        using var client = await SignedInClientAsync(await AddUserAsync(isAdmin: true));
+        var target = NewSetting(Unique("錯誤 JSON"));
+        target.HttpMethod = "POST";
+        target.RequestBody = "{bad json";
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(BaseUrl, target)).StatusCode);
+    }
+
     // spectra-scenario: project-setup / Use saved project settings for monitoring
     // spectra-scenario: project-setup / Exclude disabled settings from monitoring
     [Fact]

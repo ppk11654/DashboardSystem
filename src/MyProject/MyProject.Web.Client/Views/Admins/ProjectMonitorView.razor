@@ -54,7 +54,7 @@ else
         </div>
 
         <div class="project-monitor-notice" role="note">
-            以下網站與資料庫狀態為本次即時偵測結果；排程監控尚未設定，會以未設定標示。
+            以下 HTTP／資料庫狀態為本次即時偵測結果；簽章 API 由伺服器連線，排程監控尚未設定，會以未設定標示。
         </div>
 
         <section class="project-monitor-summary" aria-label="監控摘要">
@@ -65,13 +65,13 @@ else
             </article>
             <article class="project-monitor-stat" data-stat="websites">
                 <strong class="project-monitor-stat-number">@summary.WebsiteNormalCount <small>/ @summary.ProjectCount</small></strong>
-                <span class="project-monitor-stat-label"><span class="project-monitor-dot is-ok"></span>網站偵測正常</span>
+                <span class="project-monitor-stat-label"><span class="project-monitor-dot is-ok"></span>HTTP 偵測正常</span>
                 <span class="project-monitor-stat-detail">平均回應 @summary.WebsiteAverageResponseTimeMs ms</span>
             </article>
             <article class="project-monitor-stat" data-stat="databases">
-                <strong class="project-monitor-stat-number">@summary.DatabaseNormalCount <small>/ @summary.ProjectCount</small></strong>
-                <span class="project-monitor-stat-label"><span class="project-monitor-dot @(summary.DatabaseNormalCount == summary.ProjectCount ? "is-ok" : "is-bad")"></span>資料庫連線正常</span>
-                <span class="project-monitor-stat-detail">@string.Join(" · ", dto.Items.GroupBy(x => x.DbType).Select(group => $"{group.Key} {group.Count()}"))</span>
+                <strong class="project-monitor-stat-number">@summary.DatabaseNormalCount <small>/ @summary.DatabaseConfiguredCount</small></strong>
+                <span class="project-monitor-stat-label"><span class="project-monitor-dot @(summary.DatabaseNormalCount == summary.DatabaseConfiguredCount ? "is-ok" : "is-bad")"></span>資料庫連線正常</span>
+                <span class="project-monitor-stat-detail">@string.Join(" · ", dto.Items.Where(x => x.DbIsConfigured).GroupBy(x => x.DbType).Select(group => $"{group.Key} {group.Count()}"))</span>
             </article>
             <article class="project-monitor-stat" data-stat="schedules">
                 <strong class="project-monitor-stat-number">@summary.ConfiguredScheduleCount <small>/ @summary.ProjectCount</small></strong>
@@ -98,7 +98,7 @@ else
             </div>
             <label class="project-monitor-search">
                 <span class="material-icons" aria-hidden="true">search</span>
-                <input id="project-monitor-search" type="search" value="@searchTerm" @oninput="OnSearchInput" placeholder="搜尋專案、資料庫、伺服器…" />
+                <input id="project-monitor-search" type="search" value="@searchTerm" @oninput="OnSearchInput" placeholder="搜尋專案、網站／API、資料庫…" />
             </label>
             <div class="project-monitor-legend" aria-label="狀態圖例">
                 <span><span class="project-monitor-dot is-ok"></span>正常</span>
@@ -128,18 +128,34 @@ else
                                 </header>
 
                                 <div class="project-monitor-rows">
-                                    <div class="project-monitor-row">
+                                    <div class="project-monitor-row @(item.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase) ? "is-api" : string.Empty)">
                                         <span class="project-monitor-row-icon material-icons" aria-hidden="true">language</span>
                                         <div class="project-monitor-row-main">
-                                            <strong>網站</strong>
+                                        <strong>@(item.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase) ? "HTTP API · POST" : "網站")</strong>
+                                        @if (item.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            <code title="@item.Url">@DisplayAddress(item.Url)</code>
+                                        }
+                                        else
+                                        {
                                             <a href="@item.Url" target="_blank" rel="noopener noreferrer" title="@item.Url">@DisplayAddress(item.Url)</a>
+                                        }
                                         </div>
                                         <span class="project-monitor-status @(item.WebIsNormal ? "is-ok" : "is-bad") project-monitor-website-status">
                                             <span>@(item.WebIsNormal ? "● 正常" : "● 異常")</span>
-                                            <small>@item.WebResponseTimeMs ms</small>
+                                            <small>@(item.WebStatusCode is null ? "無 HTTP 回應" : $"HTTP {item.WebStatusCode}") · @item.WebResponseTimeMs ms</small>
+                                            @if (!string.IsNullOrWhiteSpace(item.WebErrorMessage))
+                                            {
+                                                <small class="project-monitor-error">@item.WebErrorMessage</small>
+                                            }
                                         </span>
-                                        <a class="project-monitor-external material-icons" href="@item.Url" target="_blank" rel="noopener noreferrer" aria-label="開啟 @item.Name 網站">open_in_new</a>
+                                        @if (!item.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            <a class="project-monitor-external material-icons" href="@item.Url" target="_blank" rel="noopener noreferrer" aria-label="開啟 @item.Name 網站">open_in_new</a>
+                                        }
                                     </div>
+                                    @if (item.DbIsConfigured)
+                                    {
                                     <div class="project-monitor-row">
                                         <span class="project-monitor-row-icon material-icons" aria-hidden="true">database</span>
                                         <div class="project-monitor-row-main">
@@ -151,6 +167,7 @@ else
                                             <small>@item.DbResponseTimeMs ms</small>
                                         </span>
                                     </div>
+                                    }
                                     <div class="project-monitor-row">
                                         <span class="project-monitor-row-icon material-icons" aria-hidden="true">schedule</span>
                                         <div class="project-monitor-row-main">
@@ -176,7 +193,7 @@ else
         }
 
         <footer class="project-monitor-footer">
-            資料庫只顯示伺服器與資料庫名稱，不顯示連線帳號與密碼。網站連結可直接開啟對應登入頁；排程監控尚未設定。
+            資料庫只顯示伺服器與資料庫名稱，不顯示連線帳號與密碼。GET 網站連結可直接開啟；POST API 由伺服器探測。排程監控尚未設定。
         </footer>
     </div>
 }

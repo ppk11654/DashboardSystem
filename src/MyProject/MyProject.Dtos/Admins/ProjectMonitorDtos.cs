@@ -1,20 +1,23 @@
 namespace MyProject.Dtos.Admins;
 
-/// <summary>受監控專案的組態項目（來自程式碼預設清單，不含連線帳號與密碼）。</summary>
-public sealed record ProjectMonitorItemDto(string Env, string Name, string Client, string Url, string Server, string Db, string DbType);
+/// <summary>受監控專案的公開設定（不含 POST 本文中的任何內容或簽章密鑰）。</summary>
+public sealed record ProjectMonitorItemDto(string Env, string Name, string Client, string Url, string HttpMethod, string Server, string Db, string DbType, bool DbIsConfigured);
 
-/// <summary>單一專案的偵測結果。</summary>
+/// <summary>單一 HTTP 及資料庫目標的偵測結果。</summary>
 public sealed record ProjectMonitorResultDto(
     string Env,
     string Name,
     string Client,
     string Url,
+    string HttpMethod,
     string Server,
     string Db,
     string DbType,
     bool WebIsNormal,
     int WebResponseTimeMs,
+    int? WebStatusCode,
     string? WebErrorMessage,
+    bool DbIsConfigured,
     bool DbIsNormal,
     int DbResponseTimeMs,
     string? DbErrorMessage);

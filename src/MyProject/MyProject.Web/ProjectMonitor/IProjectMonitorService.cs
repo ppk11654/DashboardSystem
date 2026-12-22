@@ -2,7 +2,7 @@ using MyProject.Dtos.Admins;
 
 namespace MyProject.Web.ProjectMonitor;
 
-/// <summary>專案監控儀表板的偵測服務：讀取受監控專案清單，並偵測各專案的網站 HTTP 與資料庫連線狀態。</summary>
+/// <summary>專案監控儀表板的偵測服務：讀取受監控專案清單，並偵測 HTTP 目標與已設定的資料庫連線狀態。</summary>
 public interface IProjectMonitorService
 {
     /// <summary>受監控專案的組態清單（來自已保存設定，不含資料庫帳密）。</summary>

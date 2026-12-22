@@ -29,17 +29,23 @@ public class ProjectSetup : IConcurrencyStamped, ISoftDeletable
     [StringLength(2048)]
     public string Url { get; set; } = string.Empty;
 
-    [Required(ErrorMessage = "資料庫伺服器不可為空白")]
     [StringLength(255)]
     public string Server { get; set; } = string.Empty;
 
-    [Required(ErrorMessage = "資料庫名稱不可為空白")]
     [StringLength(200)]
     public string Db { get; set; } = string.Empty;
 
-    [Required(ErrorMessage = "資料庫類型不可為空白")]
     [StringLength(50)]
     public string DbType { get; set; } = string.Empty;
+
+    [Required]
+    [StringLength(10)]
+    public string HttpMethod { get; set; } = "GET";
+
+    [StringLength(4000)]
+    public string? RequestBody { get; set; }
+
+    public bool UseHongtuSignature { get; set; }
 
     /// <summary>是否啟用</summary>
     public bool IsEnabled { get; set; } = true;
