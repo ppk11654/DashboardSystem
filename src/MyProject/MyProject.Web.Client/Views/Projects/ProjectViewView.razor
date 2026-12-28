@@ -4,9 +4,7 @@
 }
 else if (string.IsNullOrEmpty(RoleMessage) == false)
 {
-    <div class="alert alert-danger" role="alert">
-        @RoleMessage
-    </div>
+    <AccessDeniedNotice Permission="@MagicObjectHelper.角色_專案項目" />
 }
 else
 {
@@ -28,8 +26,15 @@ else
                 @if (!showDeleted)
                 {
                     <RequirePermission Page="@MagicObjectHelper.角色_專案項目" Action="@PermissionActions.Delete">
-                        <BatchDeleteButton Count="@selectedRows.Count()" Busy="@batchDeleting"
+                        <BatchDeleteButton Count="@selectedRows.Count()" Progress="@batchDelete"
                                            OnClick="@(async () => await OnBatchDeleteAsync())" />
+                    </RequirePermission>
+                }
+                else
+                {
+                    <RequirePermission Page="@MagicObjectHelper.角色_專案項目" Action="@PermissionActions.Delete">
+                        <BatchDeleteButton Restore="true" Count="@selectedRows.Count()" Progress="@batchDelete"
+                                           OnClick="@(async () => await OnBatchRestoreAsync())" />
                     </RequirePermission>
                 }
                 <RequirePermission Page="@MagicObjectHelper.角色_專案項目" Action="@PermissionActions.Delete">
@@ -40,25 +45,24 @@ else
                 </RequirePermission>
             </div>
             <div class="project-view-toolbar-right">
-                @if (!showDeleted)
-                {
-                    <Select TItem="string" TItemValue="string" Mode="SelectMode.Multiple"
-                            Values="selectedCategoryFilters" OnSelectedItemsChanged="OnCategoryFilterChanged"
-                            Placeholder="分類過濾" AllowClear EnableSearch Style="min-width: 160px;">
-                        @foreach (var c in availableCategories)
-                        {
-                            <SelectOption TItemValue="string" TItem="string" Value="@c" Label="@c">@c</SelectOption>
-                        }
-                    </Select>
-                    <Select TItem="string" TItemValue="string" Mode="SelectMode.Multiple"
-                            Values="selectedTeamFilters" OnSelectedItemsChanged="OnTeamFilterChanged"
-                            Placeholder="團隊過濾" AllowClear EnableSearch Style="min-width: 160px;">
-                        @foreach (var t in availableTeams)
-                        {
-                            <SelectOption TItemValue="string" TItem="string" Value="@t" Label="@t">@t</SelectOption>
-                        }
-                    </Select>
-                }
+                @* 0.10.71 起「顯示已刪除」時分類、團隊過濾照樣顯示並套用（伺服器的已刪除查詢本來就支援）。 *@
+                @* 選項是非同步讀的：@key 讓選項讀到後重建這個下拉，網址帶回的條件才會顯示出來（0.10.71 起；先有值、後有選項時 AntDesign 不會補顯示）。 *@
+                <Select TItem="string" TItemValue="string" Mode="SelectMode.Multiple" @key="(availableCategories, nameof(selectedCategoryFilters))"
+                        Values="selectedCategoryFilters" OnSelectedItemsChanged="OnCategoryFilterChanged"
+                        Placeholder="分類過濾" AllowClear EnableSearch Style="min-width: 160px;">
+                    @foreach (var c in availableCategories)
+                    {
+                        <SelectOption TItemValue="string" TItem="string" Value="@c" Label="@c">@c</SelectOption>
+                    }
+                </Select>
+                <Select TItem="string" TItemValue="string" Mode="SelectMode.Multiple" @key="(availableTeams, nameof(selectedTeamFilters))"
+                        Values="selectedTeamFilters" OnSelectedItemsChanged="OnTeamFilterChanged"
+                        Placeholder="團隊過濾" AllowClear EnableSearch Style="min-width: 160px;">
+                    @foreach (var t in availableTeams)
+                    {
+                        <SelectOption TItemValue="string" TItem="string" Value="@t" Label="@t">@t</SelectOption>
+                    }
+                </Select>
                 <Input class="project-view-search-input" @bind-Value="searchText" Placeholder="請輸入搜尋關鍵字" OnPressEnter="@(async _ => await OnSearchAsync())" />
                 @if (!string.IsNullOrWhiteSpace(searchText))
                 {
@@ -73,9 +77,11 @@ else
             <Table @ref="table"
                    TItem="ProjectAdapterModel"
                    Class="project-view-table"
-                   ScrollX="2180"
+                   ScrollX="960"
                    RemoteDataSource="true"
                    DataSource="@projectAdapterModels"
+                   RowClassName="SavedRowClass"
+                   EmptyTemplate="@LoadingPlaceholders.TableFirstLoad(hasLoaded)"
                    OnChange="OnTableChange"
                    @bind-PageIndex="_pageIndex"
                    @bind-PageSize="_pageSize"
@@ -87,37 +93,33 @@ else
                     ⚠️ ScrollX 不要用 max-content：設了 Ellipsis 的欄會被撐到整段文字那麼寬。
                     已刪除模式多出來的欄位會讓欄寬加總超過 ScrollX，這時表格會自動變寬，不用另外改。
                 *@
-                @* 0.9.132 起：勾選後可「刪除選取」；已刪除的資料不可勾選。 *@
+                @* 0.10.75 起（可用性報告 S4）清單只留 6 個關鍵欄（標題、結束日期、狀態、優先級、完成百分比、負責人），之前 12 欄、捲動寬度 1890；
+                   描述、開始日期、分類、團隊、建立與更新時間在「修改」視窗看，關鍵字搜尋照樣找得到。 *@
+                @* 0.9.132 起：勾選後可「刪除選取」；0.10.71 起已刪除的資料勾選後可「還原選取」（勾選欄一直都在，切換時不增減欄位）。 *@
                 @*
                     ⚠️ 勾選欄不可包在 <RequirePermission> 裡（0.9.150）：AntDesign 會讓第 3 列起的欄位序號錯位，
                     右側固定的操作欄讀到沒寬度的欄而丟 ArgumentNullException，整頁空白。權限改在 canDelete 判斷
                     （與 RequirePermission 同一份規則 PermissionRules.CanAccessAction），見 BatchDeleteConventionTests。
                 *@
-                @if (!showDeleted && canDelete)
+                @if (canDelete)
                 {
                     <Selection Width="50" />
                 }
-                <Column TData="string" DataIndex="@nameof(ProjectAdapterModel.Title)" Title="標題" Width="180" Ellipsis Sortable DefaultSortOrder="SortDirection.Ascending" />
-                <Column TData="string" DataIndex="@nameof(ProjectAdapterModel.Description)" Title="描述" Width="220" Ellipsis />
-                @* 0.10.3 起（WASM）：時間格式明確指定為伺服器那一套（ClientCulture.DateTimeFormat），否則瀏覽器內建的 zh-TW 會顯示成「上午9:00:00」。 *@
-                <Column TData="DateTime?" DataIndex="@nameof(ProjectAdapterModel.StartDate)" Title="開始日期" Width="210" Sortable Format="@ClientCulture.DateTimeFormat" />
-                <Column TData="DateTime?" DataIndex="@nameof(ProjectAdapterModel.EndDate)" Title="結束日期" Width="210" Sortable Format="@ClientCulture.DateTimeFormat" />
-                <Column TData="string" DataIndex="@nameof(ProjectAdapterModel.Status)" Title="狀態" Width="100" Sortable>
+                <Column TData="string" DataIndex="@nameof(ProjectAdapterModel.Title)" Title="標題" Width="180" Ellipsis Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(ProjectAdapterModel.Title), DefaultSort)" />
+                @* 時間格式一律用 DisplayFormats（全站橫線 ISO、24 小時制），不依賴瀏覽器的語系。 *@
+                <Column TData="DateTime?" DataIndex="@nameof(ProjectAdapterModel.EndDate)" Title="結束日期" Width="110" Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(ProjectAdapterModel.EndDate), DefaultSort)" Format="@DisplayFormats.Date" />
+                <Column TData="string" DataIndex="@nameof(ProjectAdapterModel.Status)" Title="狀態" Width="100" Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(ProjectAdapterModel.Status), DefaultSort)">
                     <StatusPill Text="@context.Status" Tone="@ResolveStatusTone(context.Status)" />
                 </Column>
-                <Column TData="string" DataIndex="@nameof(ProjectAdapterModel.Priority)" Title="優先級" Width="100" Sortable />
-                <Column TData="int" DataIndex="@nameof(ProjectAdapterModel.CompletionPercentage)" Title="完成百分比" Width="130" Sortable />
-                <Column TData="string" DataIndex="@nameof(ProjectAdapterModel.Owner)" Title="負責人" Width="120" Ellipsis Sortable />
-                <Column TData="string" DataIndex="@nameof(ProjectAdapterModel.CategoriesText)" Title="分類" Width="150" Ellipsis />
-                <Column TData="string" DataIndex="@nameof(ProjectAdapterModel.TeamsText)" Title="團隊" Width="150" Ellipsis />
-                <Column TData="DateTime" DataIndex="@nameof(ProjectAdapterModel.CreatedAt)" Title="建立時間" Width="210" Sortable Format="@ClientCulture.DateTimeFormat" />
-                <Column TData="DateTime" DataIndex="@nameof(ProjectAdapterModel.UpdatedAt)" Title="更新時間" Width="210" Sortable Format="@ClientCulture.DateTimeFormat" />
+                <Column TData="string" DataIndex="@nameof(ProjectAdapterModel.Priority)" Title="優先級" Width="100" Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(ProjectAdapterModel.Priority), DefaultSort)" />
+                <Column TData="int" DataIndex="@nameof(ProjectAdapterModel.CompletionPercentage)" Title="完成百分比" Width="130" Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(ProjectAdapterModel.CompletionPercentage), DefaultSort)" />
+                <Column TData="string" DataIndex="@nameof(ProjectAdapterModel.Owner)" Title="負責人" Width="120" Ellipsis Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(ProjectAdapterModel.Owner), DefaultSort)" />
                 @if (showDeleted)
                 {
-                    <Column TData="DateTime?" DataIndex="@nameof(ProjectAdapterModel.DeletedAt)" Title="刪除時間" Width="210" Format="@ClientCulture.DateTimeFormat" />
+                    <Column TData="DateTime?" DataIndex="@nameof(ProjectAdapterModel.DeletedAt)" Title="刪除時間" Width="150" Format="@DisplayFormats.DateTime" />
                     <Column TData="string" DataIndex="@nameof(ProjectAdapterModel.DeletedBy)" Title="刪除者" Width="120" Ellipsis />
                 }
-                <ActionColumn Fixed="ColumnFixPlacement.Right" Title="操作" Width="140">
+                <ActionColumn Fixed="ColumnFixPlacement.Right" Title="操作" Width="170">
                     @if (showDeleted)
                     {
                         <Space>
@@ -143,6 +145,12 @@ else
                                                       OnClick="@(async () => await OnEditAsync(context))" />
                                 </SpaceItem>
                             </RequirePermission>
+                            <RequirePermission Page="@MagicObjectHelper.角色_專案項目" Action="@PermissionActions.Create">
+                                <SpaceItem>
+                                    <CrudActionButton Title="複製" Icon="content_copy"
+                                                      OnClick="@(async () => await OnCopyAsync(context))" />
+                                </SpaceItem>
+                            </RequirePermission>
                             <RequirePermission Page="@MagicObjectHelper.角色_專案項目" Action="@PermissionActions.Delete">
                                 <SpaceItem>
                                     <CrudActionButton Title="刪除" Icon="delete" Danger
@@ -161,149 +169,172 @@ else
         大量資料輸入對話窗，規範見 docs/architecture/對話窗 UI 設計規範.md。
         ⚠️ EditForm 上絕不可掛鍵盤事件（§6.3，ModalKeyboardConventionTests 守門）。
     *@
-    <Modal Title="@modalTitle"
+    @* 換頁攔截（0.10.68 起）：視窗開著而且有未儲存的變更時，返回鍵、側邊選單先問；關分頁出瀏覽器提示。 *@
+    <UnsavedChangesGuard IsDirty="@(() => modalVisible && !formLoad.IsLoading && dirtyTracker.IsDirty(CurrentRecord))" OnDiscard="DiscardForNavigation" />
+
+    <Modal TitleTemplate="@DialogHelpButton.Title(modalTitle, "新增／修改專案視窗")"
            Class="form-modal"
            @bind-Visible="@modalVisible"
            Keyboard="true"
            MaskClosable="false"
            OkText="@("儲存")"
+           OkButtonProps="@(new ButtonProps { Disabled = formLoad.IsLoading })"
+           ConfirmLoading="@saveFeedback.IsSaving"
            CancelText="@("取消")"
            OnOk="OnModalOKHandleAsync"
            OnCancel="OnModalCancelHandleAsync">
-        <EditForm Model="@CurrentRecord" Context="editContext">
-            <DataAnnotationsValidator />
-            <ValidationSummary />
-            <InputWatcher EditContextActionChanged="OnEditContestChanged" />
+        @* 0.10.65 起：有附件要上傳時，存檔期間在最上方顯示上傳進度（樣式在 OverlayStyles 的 .upload-progress）。 *@
+        @if (uploadProgress is not null)
+        {
+            <div class="upload-progress" role="status" aria-live="polite">
+                <div class="upload-progress-text">@UploadProgressText</div>
+                <div class="upload-progress-track">
+                    <div class="upload-progress-fill" style="width: @(UploadPercent)%"></div>
+                </div>
+            </div>
+        }
 
-            <AntDesign.Form TModel="ProjectAdapterModel" Model="@CurrentRecord" Layout="FormLayout.Vertical" Context="formContext">
+        @* 0.10.60 起先開窗再讀資料：讀取中顯示表單骨架，表單本體讀完才渲染（FormLoading）。 *@
+        <FormLoading Loading="@formLoad.IsLoading" Fields="10">
+            <EditForm Model="@CurrentRecord" Context="editContext">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+                <InputWatcher EditContextActionChanged="OnEditContestChanged" />
 
-                <FormSection Title="基本資料">
-                    <FormItem Label="標題" Required>
-                        <Input @bind-Value="CurrentRecord.Title" MaxLength="@ProjectAdapterModel.ProjectTitleMaxLength" Placeholder="請輸入專案標題" />
-                        <ValidationMessage For="() => CurrentRecord.Title" />
-                    </FormItem>
+                <AntDesign.Form TModel="ProjectAdapterModel" Model="@CurrentRecord" Layout="FormLayout.Vertical" Context="formContext">
 
-                    <FormItem Label="負責人" Required>
-                        <Input @bind-Value="CurrentRecord.Owner" Placeholder="請輸入負責人名稱" />
-                        <ValidationMessage For="() => CurrentRecord.Owner" />
-                    </FormItem>
-
-                    @* 多行文字獨占整行：擠在半欄裡會逼使用者在窄框裡讀長句。 *@
-                    <FormItem Label="描述" Class="form-field-full">
-                        <TextArea @bind-Value="CurrentRecord.Description" Rows="4" Placeholder="請輸入專案描述" />
-                        <ValidationMessage For="() => CurrentRecord.Description" />
-                    </FormItem>
-                </FormSection>
-
-                <FormSection Title="排程與進度">
-                    <FormItem Label="開始日期">
-                        <DatePicker TValue="DateTime?" @bind-Value="CurrentRecord.StartDate" AllowClear="true" Style="width: 100%;" />
-                        <ValidationMessage For="() => CurrentRecord.StartDate" />
-                    </FormItem>
-
-                    <FormItem Label="結束日期">
-                        <DatePicker TValue="DateTime?" @bind-Value="CurrentRecord.EndDate" AllowClear="true" Style="width: 100%;" />
-                        <ValidationMessage For="() => CurrentRecord.EndDate" />
-                    </FormItem>
-
-                    <FormItem Label="狀態" Required>
-                        <Select TItem="string" TItemValue="string" @bind-Value="CurrentRecord.Status" Style="width: 100%;">
-                            @foreach (var status in StatusOptions)
-                            {
-                                <SelectOption Value="@status">@status</SelectOption>
-                            }
-                        </Select>
-                        <ValidationMessage For="() => CurrentRecord.Status" />
-                    </FormItem>
-
-                    <FormItem Label="優先級" Required>
-                        <Select TItem="string" TItemValue="string" @bind-Value="CurrentRecord.Priority" Style="width: 100%;">
-                            @foreach (var priority in PriorityOptions)
-                            {
-                                <SelectOption Value="@priority">@priority</SelectOption>
-                            }
-                        </Select>
-                        <ValidationMessage For="() => CurrentRecord.Priority" />
-                    </FormItem>
-
-                    <FormItem Label="完成百分比" Required>
-                        <AntDesign.InputNumber TValue="int" @bind-Value="CurrentRecord.CompletionPercentage" Min="0" Max="100" Step="1" Style="width: 100%;" />
-                        <ValidationMessage For="() => CurrentRecord.CompletionPercentage" />
-                    </FormItem>
-
-                </FormSection>
-
-                <FormSection Title="分類與團隊" Hint="多選欄位獨占整行">
-                    <FormItem Label="分類" Class="form-field-full">
-                        <Select TItem="string" TItemValue="string" Mode="SelectMode.Multiple"
-                                Values="CurrentRecord.Categories" OnSelectedItemsChanged="OnRecordCategoriesChanged"
-                                Placeholder="選擇分類" AllowClear EnableSearch Style="width: 100%;">
-                            @foreach (var c in modalCategoryOptions)
-                            {
-                                <SelectOption TItemValue="string" TItem="string" Value="@c" Label="@CategoryOptionLabel(c)">@CategoryOptionLabel(c)</SelectOption>
-                            }
-                        </Select>
-                    </FormItem>
-
-                    <FormItem Label="團隊" Class="form-field-full">
-                        <Select TItem="string" TItemValue="string" Mode="SelectMode.Multiple"
-                                Values="CurrentRecord.Teams" OnSelectedItemsChanged="OnRecordTeamsChanged"
-                                Placeholder="選擇團隊（不設定表示公開）" AllowClear EnableSearch Style="width: 100%;">
-                            @foreach (var t in AssignableTeams)
-                            {
-                                <SelectOption TItemValue="string" TItem="string" Value="@t" Label="@t">@t</SelectOption>
-                            }
-                        </Select>
-                    </FormItem>
-
-                </FormSection>
-
-                @* 檔案清單是縱向的，橫向切一半只會兩邊都不好讀 —— 整區走單欄。 *@
-                <FormSection Title="專案附件" SingleColumn="true">
-                    <FormItem Label="新增附件">
-                        @* 0.10.3 起（WASM）：檔案留在瀏覽器（BrowserFiles），存檔時由瀏覽器直接上傳，不經過 WASM 記憶體。 *@
-                        <InputFile @ref="fileInput" OnChange="OnProjectFilesSelectedAsync" multiple />
-                        <div class="form-field-hint">可一次選擇多個檔案，每個檔案上限 1GB。</div>
-                    </FormItem>
-
-                    @if (pendingUploadFiles.Count > 0)
-                    {
-                        <FormItem Label="待上傳檔案">
-                            <ul class="list-group">
-                                @foreach (var file in pendingUploadFiles)
-                                {
-                                    <li class="list-group-item d-flex justify-content-between align-items-center">
-                                        <span>@file.Name (@FormatFileSize(file.Size))</span>
-                                        <CrudActionButton Title="移除" Icon="close" Danger
-                                                          OnClick="@(() => RemovePendingFile(file.Id))" />
-                                    </li>
-                                }
-                            </ul>
+                    <FormSection Title="基本資料">
+                        <FormItem Label="標題" Required>
+                            <Input @bind-Value="CurrentRecord.Title" MaxLength="@ProjectAdapterModel.ProjectTitleMaxLength" Placeholder="請輸入專案標題" />
+                            <ValidationMessage For="() => CurrentRecord.Title" />
                         </FormItem>
-                    }
 
-                    @if (CurrentRecord.Files.Count > 0)
-                    {
-                        <FormItem Label="已上傳檔案">
-                            <ul class="list-group">
-                                @foreach (var file in CurrentRecord.Files)
+                        <FormItem Label="負責人" Required>
+                            <Input @bind-Value="CurrentRecord.Owner" Placeholder="請輸入負責人名稱" />
+                            <ValidationMessage For="() => CurrentRecord.Owner" />
+                        </FormItem>
+
+                        @* 多行文字獨占整行：擠在半欄裡會逼使用者在窄框裡讀長句。 *@
+                        <FormItem Label="描述" Class="form-field-full">
+                            <TextArea @bind-Value="CurrentRecord.Description" Rows="4" Placeholder="請輸入專案描述" />
+                            <ValidationMessage For="() => CurrentRecord.Description" />
+                        </FormItem>
+                    </FormSection>
+
+                    <FormSection Title="排程與進度">
+                        <FormItem Label="開始日期">
+                            <DatePicker TValue="DateTime?" @bind-Value="CurrentRecord.StartDate" AllowClear="true" Style="width: 100%;" />
+                            <ValidationMessage For="() => CurrentRecord.StartDate" />
+                        </FormItem>
+
+                        <FormItem Label="結束日期">
+                            <DatePicker TValue="DateTime?" @bind-Value="CurrentRecord.EndDate" AllowClear="true" Style="width: 100%;" />
+                            <ValidationMessage For="() => CurrentRecord.EndDate" />
+                        </FormItem>
+
+                        <FormItem Label="狀態" Required>
+                            <Select TItem="string" TItemValue="string" @bind-Value="CurrentRecord.Status" Style="width: 100%;">
+                                @foreach (var status in StatusOptions)
                                 {
-                                    <li class="list-group-item d-flex justify-content-between align-items-center">
-                                        @* 0.10.3 起：先申請一次性下載票證，再由瀏覽器原生下載（舊的 Cookie 下載網址已移除）。 *@
-                                        <a href="" @onclick="@(() => OnDownloadFileAsync(file.Id))" @onclick:preventDefault>@file.OriginalFileName</a>
-                                        <span>
-                                            @FormatFileSize(file.FileSize)
+                                    <SelectOption Value="@status">@status</SelectOption>
+                                }
+                            </Select>
+                            <ValidationMessage For="() => CurrentRecord.Status" />
+                        </FormItem>
+
+                        <FormItem Label="優先級" Required>
+                            <Select TItem="string" TItemValue="string" @bind-Value="CurrentRecord.Priority" Style="width: 100%;">
+                                @foreach (var priority in PriorityOptions)
+                                {
+                                    <SelectOption Value="@priority">@priority</SelectOption>
+                                }
+                            </Select>
+                            <ValidationMessage For="() => CurrentRecord.Priority" />
+                        </FormItem>
+
+                        <FormItem Label="完成百分比" Required>
+                            <AntDesign.InputNumber TValue="int" @bind-Value="CurrentRecord.CompletionPercentage" Min="0" Max="100" Step="1" Style="width: 100%;" />
+                            <ValidationMessage For="() => CurrentRecord.CompletionPercentage" />
+                        </FormItem>
+
+                    </FormSection>
+
+                    <FormSection Title="分類與團隊" Hint="多選欄位獨占整行">
+                        <FormItem Label="分類" Class="form-field-full">
+                            <Select TItem="string" TItemValue="string" Mode="SelectMode.Multiple"
+                                    Values="CurrentRecord.Categories" OnSelectedItemsChanged="OnRecordCategoriesChanged"
+                                    Placeholder="選擇分類" AllowClear EnableSearch Style="width: 100%;">
+                                @foreach (var c in modalCategoryOptions)
+                                {
+                                    <SelectOption TItemValue="string" TItem="string" Value="@c" Label="@CategoryOptionLabel(c)">@CategoryOptionLabel(c)</SelectOption>
+                                }
+                            </Select>
+                        </FormItem>
+
+                        <FormItem Label="團隊" Class="form-field-full">
+                            <Select TItem="string" TItemValue="string" Mode="SelectMode.Multiple"
+                                    Values="CurrentRecord.Teams" OnSelectedItemsChanged="OnRecordTeamsChanged"
+                                    Placeholder="選擇團隊（不設定表示公開）" AllowClear EnableSearch Style="width: 100%;">
+                                @foreach (var t in AssignableTeams)
+                                {
+                                    <SelectOption TItemValue="string" TItem="string" Value="@t" Label="@t">@t</SelectOption>
+                                }
+                            </Select>
+                        </FormItem>
+
+                    </FormSection>
+
+                    @* 檔案清單是縱向的，橫向切一半只會兩邊都不好讀 —— 整區走單欄。 *@
+                    <FormSection Title="專案附件" SingleColumn="true">
+                        <FormItem Label="新增附件">
+                            @* 0.10.3 起（WASM）：檔案留在瀏覽器（BrowserFiles），存檔時由瀏覽器直接上傳，不經過 WASM 記憶體。 *@
+                            <InputFile @ref="fileInput" OnChange="OnProjectFilesSelectedAsync" multiple accept="@AcceptExtensions" />
+                            <div class="form-field-hint">可一次選擇多個檔案，每個檔案上限 @FormatFileSize(maxUploadFileSize)。</div>
+                            @if (isNewRecordMode && isCopyMode)
+                            {
+                                <div class="form-field-hint">附件不會複製，可在這裡另外加入。</div>
+                            }
+                        </FormItem>
+
+                        @if (pendingUploadFiles.Count > 0)
+                        {
+                            <FormItem Label="待上傳檔案">
+                                <ul class="list-group">
+                                    @foreach (var file in pendingUploadFiles)
+                                    {
+                                        <li class="list-group-item d-flex justify-content-between align-items-center">
+                                            <span>@file.Name (@FormatFileSize(file.Size))</span>
                                             <CrudActionButton Title="移除" Icon="close" Danger
-                                                              OnClick="@(() => RemoveExistingFile(file.Id))" />
-                                        </span>
-                                    </li>
-                                }
-                            </ul>
-                        </FormItem>
-                    }
-                </FormSection>
-            </AntDesign.Form>
-        </EditForm>
+                                                              OnClick="@(() => RemovePendingFile(file.Id))" />
+                                        </li>
+                                    }
+                                </ul>
+                            </FormItem>
+                        }
+
+                        @if (CurrentRecord.Files.Count > 0)
+                        {
+                            <FormItem Label="已上傳檔案">
+                                <ul class="list-group">
+                                    @foreach (var file in CurrentRecord.Files)
+                                    {
+                                        <li class="list-group-item d-flex justify-content-between align-items-center">
+                                            @* 0.10.3 起：先申請一次性下載票證，再由瀏覽器原生下載（舊的 Cookie 下載網址已移除）。 *@
+                                            <a href="" @onclick="@(() => OnDownloadFileAsync(file.Id))" @onclick:preventDefault>@file.OriginalFileName</a>
+                                            <span>
+                                                @FormatFileSize(file.FileSize)
+                                                <CrudActionButton Title="移除" Icon="close" Danger
+                                                                  OnClick="@(() => RemoveExistingFile(file.Id))" />
+                                            </span>
+                                        </li>
+                                    }
+                                </ul>
+                            </FormItem>
+                        }
+                    </FormSection>
+                </AntDesign.Form>
+            </EditForm>
+        </FormLoading>
     </Modal>
 
     @* 異動歷程（0.9.173 起）：只有管理員看得到按鈕，一頁一個對話窗。 *@

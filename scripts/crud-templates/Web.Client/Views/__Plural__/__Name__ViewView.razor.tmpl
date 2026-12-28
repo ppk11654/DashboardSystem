@@ -4,9 +4,11 @@
 }
 else if (string.IsNullOrEmpty(RoleMessage) == false)
 {
-    <div class="alert alert-danger" role="alert">
-        @RoleMessage
-    </div>
+#IF ADMIN
+    <AccessDeniedNotice />
+#ELSE
+    <AccessDeniedNotice Permission="@MagicObjectHelper.__PermConst__" />
+#ENDIF
 }
 else
 {
@@ -25,8 +27,15 @@ else
                 @if (!showDeleted)
                 {
                     <RequirePermission Page="@MagicObjectHelper.__PermConst__" Action="@PermissionActions.Delete">
-                        <BatchDeleteButton Count="@selectedRows.Count()" Busy="@batchDeleting"
+                        <BatchDeleteButton Count="@selectedRows.Count()" Progress="@batchDelete"
                                            OnClick="@(async () => await OnBatchDeleteAsync())" />
+                    </RequirePermission>
+                }
+                else
+                {
+                    <RequirePermission Page="@MagicObjectHelper.__PermConst__" Action="@PermissionActions.Delete">
+                        <BatchDeleteButton Restore="true" Count="@selectedRows.Count()" Progress="@batchDelete"
+                                           OnClick="@(async () => await OnBatchRestoreAsync())" />
                     </RequirePermission>
                 }
                 <RequirePermission Page="@MagicObjectHelper.__PermConst__" Action="@PermissionActions.Delete">
@@ -54,36 +63,38 @@ else
             *@
             <Table TItem="__Name__AdapterModel"
 #IF TEAMS
-                   ScrollX="940"
+                   ScrollX="910"
 #ELSE
-                   ScrollX="870"
+                   ScrollX="840"
 #ENDIF
                    RemoteDataSource="true"
                    DataSource="@records"
+                   RowClassName="SavedRowClass"
+                   EmptyTemplate="@LoadingPlaceholders.TableFirstLoad(hasLoaded)"
                    OnChange="OnTableChange"
                    @bind-PageIndex="_pageIndex"
                    @bind-PageSize="_pageSize"
                    @bind-Total="_total"
                    @bind-SelectedRows="selectedRows">
-                @* 勾選後可「刪除選取」；已刪除的資料不可勾選。 *@
+                @* 勾選後可「刪除選取」；已刪除的資料勾選後可「還原選取」（勾選欄一直都在，切換時不增減欄位）。 *@
                 @*
                     ⚠️ 勾選欄不可包在 <RequirePermission> 裡（0.9.150）：AntDesign 會讓第 3 列起的欄位序號錯位，
                     右側固定的操作欄讀到沒寬度的欄而丟 ArgumentNullException，整頁空白。權限改在 canDelete 判斷
                     （與 RequirePermission 同一份規則 PermissionRules.CanAccessAction），見 BatchDeleteConventionTests。
                 *@
-                @if (!showDeleted && canDelete)
+                @if (canDelete)
                 {
                     <Selection Width="50" />
                 }
 #IF TEAMS
-                <Column TData="string" DataIndex="@nameof(__Name__AdapterModel.Name)" Title="名稱" Width="150" Ellipsis Sortable />
+                <Column TData="string" DataIndex="@nameof(__Name__AdapterModel.Name)" Title="名稱" Width="150" Ellipsis Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(__Name__AdapterModel.Name), DefaultSort)" />
                 <Column TData="string" DataIndex="@nameof(__Name__AdapterModel.Description)" Title="描述" Width="140" Ellipsis />
                 <Column TData="string" DataIndex="@nameof(__Name__AdapterModel.TeamsText)" Title="團隊" Width="140" Ellipsis />
 #ELSE
-                <Column TData="string" DataIndex="@nameof(__Name__AdapterModel.Name)" Title="名稱" Width="160" Ellipsis Sortable />
+                <Column TData="string" DataIndex="@nameof(__Name__AdapterModel.Name)" Title="名稱" Width="160" Ellipsis Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(__Name__AdapterModel.Name), DefaultSort)" />
                 <Column TData="string" DataIndex="@nameof(__Name__AdapterModel.Description)" Title="描述" Width="200" Ellipsis />
 #ENDIF
-                <Column TData="bool" DataIndex="@nameof(__Name__AdapterModel.IsEnabled)" Title="啟用狀態" Width="110" Sortable>
+                <Column TData="bool" DataIndex="@nameof(__Name__AdapterModel.IsEnabled)" Title="啟用狀態" Width="110" Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(__Name__AdapterModel.IsEnabled), DefaultSort)">
                     @* 有修改權限時點標籤直接切換（停用先確認）；已刪除的資料不可點。 *@
                     @if (showDeleted)
                     {
@@ -103,14 +114,14 @@ else
                         </RequirePermission>
                     }
                 </Column>
-                @* 時間格式明確指定為伺服器那一套（ClientCulture.DateTimeFormat），否則瀏覽器內建的 zh-TW 會顯示成「上午9:00:00」。 *@
-                <Column TData="DateTime" DataIndex="@nameof(__Name__AdapterModel.UpdatedAt)" Title="更新時間" Width="210" Sortable DefaultSortOrder="SortDirection.Descending" Format="@ClientCulture.DateTimeFormat" />
+                @* 時間格式一律用 DisplayFormats（全站橫線 ISO、24 小時制），不依賴瀏覽器的語系。 *@
+                <Column TData="DateTime" DataIndex="@nameof(__Name__AdapterModel.UpdatedAt)" Title="更新時間" Width="150" Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(__Name__AdapterModel.UpdatedAt), DefaultSort)" Format="@DisplayFormats.DateTime" />
                 @if (showDeleted)
                 {
-                    <Column TData="DateTime?" DataIndex="@nameof(__Name__AdapterModel.DeletedAt)" Title="刪除時間" Width="210" Format="@ClientCulture.DateTimeFormat" />
+                    <Column TData="DateTime?" DataIndex="@nameof(__Name__AdapterModel.DeletedAt)" Title="刪除時間" Width="150" Format="@DisplayFormats.DateTime" />
                     <Column TData="string" DataIndex="@nameof(__Name__AdapterModel.DeletedBy)" Title="刪除者" Width="120" Ellipsis />
                 }
-                <ActionColumn Fixed="ColumnFixPlacement.Right" Title="操作" Width="140">
+                <ActionColumn Fixed="ColumnFixPlacement.Right" Title="操作" Width="170">
                     <Space>
                         @if (showDeleted)
                         {
@@ -131,6 +142,11 @@ else
                                     <CrudActionButton Title="修改" Icon="edit" OnClick="@(async () => await OnEditAsync(context))" />
                                 </SpaceItem>
                             </RequirePermission>
+                            <RequirePermission Page="@MagicObjectHelper.__PermConst__" Action="@PermissionActions.Create">
+                                <SpaceItem>
+                                    <CrudActionButton Title="複製" Icon="content_copy" OnClick="@(async () => await OnCopyAsync(context))" />
+                                </SpaceItem>
+                            </RequirePermission>
                             <RequirePermission Page="@MagicObjectHelper.__PermConst__" Action="@PermissionActions.Delete">
                                 <SpaceItem>
                                     <CrudActionButton Title="刪除" Icon="delete" Danger OnClick="@(async () => await OnDeleteAsync(context))" />
@@ -148,54 +164,62 @@ else
         大量資料輸入對話窗，規範見 docs/architecture/對話窗 UI 設計規範.md：Class 一定要有 form-modal；
         EditForm／form 上絕不可掛鍵盤事件；不適合 2 欄的欄位加 Class="form-field-full"（FormModalConventionTests、ModalKeyboardConventionTests 守門）。
     *@
-    <Modal Title="@modalTitle"
+    @* 換頁攔截：視窗開著而且有未儲存的變更時，返回鍵、側邊選單先問；關分頁出瀏覽器提示（UnsavedChangesGuard）。 *@
+    <UnsavedChangesGuard IsDirty="@(() => modalVisible && !formLoad.IsLoading && dirtyTracker.IsDirty(CurrentRecord))" OnDiscard="DiscardForNavigation" />
+
+    <Modal TitleTemplate="@DialogHelpButton.Title(modalTitle, "新增／修改視窗")"
            Class="form-modal"
            @bind-Visible="@modalVisible"
            Keyboard="true"
            MaskClosable="false"
            OkText="@("儲存")"
+           OkButtonProps="@(new ButtonProps { Disabled = formLoad.IsLoading })"
+           ConfirmLoading="@saveFeedback.IsSaving"
            CancelText="@("取消")"
            OnOk="OnModalOKHandleAsync"
            OnCancel="OnModalCancelHandleAsync">
-        <EditForm Model="@CurrentRecord" Context="editContext">
-            <DataAnnotationsValidator />
-            <ValidationSummary />
-            <InputWatcher EditContextActionChanged="OnEditContestChanged" />
+        @* 先開窗再讀資料：讀取中顯示表單骨架，表單本體讀完才渲染（FormLoading）。 *@
+        <FormLoading Loading="@formLoad.IsLoading">
+            <EditForm Model="@CurrentRecord" Context="editContext">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+                <InputWatcher EditContextActionChanged="OnEditContestChanged" />
 
-            <AntDesign.Form TModel="__Name__AdapterModel" Model="@CurrentRecord" Layout="FormLayout.Vertical" Context="formContext">
-                <FormSection Title="基本資料">
-                    <FormItem Label="名稱" Required>
-                        <Input @bind-Value="CurrentRecord.Name" Placeholder="請輸入名稱" />
-                        <ValidationMessage For="() => CurrentRecord.Name" />
-                        @* 名稱是否已被使用：離開欄位後就檢查，不必等按儲存（.NET 11 的非同步表單驗證）。 *@
-                        <AsyncFieldCheck For="() => CurrentRecord.Name" Check="CheckNameAvailableAsync" SaveContext="editContext" />
-                    </FormItem>
+                <AntDesign.Form TModel="__Name__AdapterModel" Model="@CurrentRecord" Layout="FormLayout.Vertical" Context="formContext">
+                    <FormSection Title="基本資料">
+                        <FormItem Label="名稱" Required>
+                            <Input @bind-Value="CurrentRecord.Name" Placeholder="請輸入名稱" />
+                            <ValidationMessage For="() => CurrentRecord.Name" />
+                            @* 名稱是否已被使用：離開欄位後就檢查，不必等按儲存（.NET 11 的非同步表單驗證）。 *@
+                            <AsyncFieldCheck For="() => CurrentRecord.Name" Check="CheckNameAvailableAsync" SaveContext="editContext" />
+                        </FormItem>
 
-                    <FormItem Label="啟用狀態">
-                        <Switch @bind-Value="CurrentRecord.IsEnabled" CheckedChildren="啟用" UnCheckedChildren="停用" />
-                    </FormItem>
+                        <FormItem Label="啟用狀態">
+                            <Switch @bind-Value="CurrentRecord.IsEnabled" CheckedChildren="啟用" UnCheckedChildren="停用" />
+                        </FormItem>
 
-                    <FormItem Label="描述" Class="form-field-full">
-                        <TextArea @bind-Value="CurrentRecord.Description" Rows="4" Placeholder="請輸入描述" />
-                        <ValidationMessage For="() => CurrentRecord.Description" />
-                    </FormItem>
+                        <FormItem Label="描述" Class="form-field-full">
+                            <TextArea @bind-Value="CurrentRecord.Description" Rows="4" Placeholder="請輸入描述" />
+                            <ValidationMessage For="() => CurrentRecord.Description" />
+                        </FormItem>
 #IF TEAMS
 
-                    <FormItem Label="團隊" Class="form-field-full">
-                        <Select TItem="string" TItemValue="string" Mode="SelectMode.Multiple"
-                                Values="CurrentRecord.Teams" OnSelectedItemsChanged="OnRecordTeamsChanged"
-                                Placeholder="選擇看得到這筆資料的團隊（不設定表示公開）"
-                                AllowClear EnableSearch Style="width: 100%;">
-                            @foreach (var team in AssignableTeams)
-                            {
-                                <SelectOption TItemValue="string" TItem="string" Value="@team" Label="@team">@team</SelectOption>
-                            }
-                        </Select>
-                    </FormItem>
+                        <FormItem Label="團隊" Class="form-field-full">
+                            <Select TItem="string" TItemValue="string" Mode="SelectMode.Multiple"
+                                    Values="CurrentRecord.Teams" OnSelectedItemsChanged="OnRecordTeamsChanged"
+                                    Placeholder="選擇看得到這筆資料的團隊（不設定表示公開）"
+                                    AllowClear EnableSearch Style="width: 100%;">
+                                @foreach (var team in AssignableTeams)
+                                {
+                                    <SelectOption TItemValue="string" TItem="string" Value="@team" Label="@team">@team</SelectOption>
+                                }
+                            </Select>
+                        </FormItem>
 #ENDIF
-                </FormSection>
-            </AntDesign.Form>
-        </EditForm>
+                    </FormSection>
+                </AntDesign.Form>
+            </EditForm>
+        </FormLoading>
     </Modal>
 
     @* 異動歷程（0.9.173 起）：只有管理員看得到按鈕，一頁一個對話窗。 *@

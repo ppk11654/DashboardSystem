@@ -9,6 +9,9 @@
     只認得本組件的頁面（ClientRouteTable）；導向其他網址時改成整頁載入，交給網站處理（同站台時主機的 Swagger 等；其他網址主機或靜態站都回 index.html，再由這裡顯示找不到頁面）。
 *@
 <ConfigProvider>
+    @* 頂端細進度條（0.10.60 起）：使用者觸發的請求超過 200 毫秒時出現；放在根元件，登入頁也有。 *@
+    <ClientTopProgress />
+
     <Router AppAssembly="typeof(ClientRoutes).Assembly" OnNavigateAsync="OnNavigateAsync">
         <Found Context="routeData">
             @*
@@ -55,12 +58,21 @@
         </ErrorContent>
     </ClientErrorBoundary>
 
+    @* 會自動消失的提示卡（0.10.62 起）：ViewNotification 的 Success／Info／Warning 顯示在這裡，停留從真的畫出來才開始算；見 Commons/ToastHost.razor。 *@
+    <ToastHost />
+
     @*
-        PWA 的狀態提示列（0.10.11 起，WASM 遷移 M12）：離線、有新版本。放在根元件，登入頁等匿名頁也看得到；
+        連線狀態列（0.10.63 起移到畫面上方）：瀏覽器離線、伺服器連不上。開著對話窗也看得到（ClientRoutes.razor.css），見 Layout/ClientOfflineBar.razor。
+    *@
+    <div class="app-connection-bars">
+        <ClientOfflineBar />
+    </div>
+
+    @*
+        PWA 的狀態提示列（0.10.11 起，WASM 遷移 M12）：有新版本、前端診斷記錄。放在根元件，登入頁等匿名頁也看得到；
         固定在畫面底部置中（ClientRoutes.razor.css），不推擠版面。
     *@
     <div class="app-status-bars">
-        <ClientOfflineBar />
         <ClientUpdateBar />
         <ClientDiagnosticsBar />
     </div>

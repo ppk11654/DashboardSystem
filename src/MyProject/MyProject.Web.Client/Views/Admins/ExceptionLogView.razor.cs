@@ -45,6 +45,17 @@ namespace MyProject.Web.Client.Views.Admins
         [Inject]
         public ILogger<ExceptionLogView> logger { get; set; } = default!;
 
+        /// <summary>查詢條件的網址與記憶（0.10.71 起，可用性報告 S2）：回到這頁時條件、頁碼與排序還在。</summary>
+        [Inject]
+        public ListQueryNavigator ListQueryNavigator { get; set; } = default!;
+
+        /// <summary>開頁時的條件（網址 → 這次登入記住的 → 預設）；欄位的 DefaultSortOrder 也用它。</summary>
+        private ListQueryState initialQuery = new();
+        private ListQueryPage? listQuery;
+
+        /// <summary>原本的預設排序：最後發生時間由新到舊（與預設相同的排序不寫進網址）。</summary>
+        private static readonly ListSort DefaultSort = new(nameof(ExceptionLogAdapterModel.LastOccurredAt), SortDirection.Descending);
+
         /// <summary>「清除很久沒再發生的紀錄」門檻（伺服器的 LogRetentionSettings，讀不到時顯示 0）。</summary>
         private int PurgeDays;
 
@@ -70,13 +81,16 @@ namespace MyProject.Web.Client.Views.Admins
         private string sortField = string.Empty;
         private string sortDirection = "None";
 
-        private bool isLoading;
+        private bool isLoading;
+
+        /// <summary>第一次讀取結束了沒（成功或失敗都算）：還沒時表格顯示骨架列（0.10.60 起，LoadingPlaceholders）。</summary>
+        private bool hasLoaded;
         private string RoleMessage = string.Empty;
         private bool isAccessChecked;
 
         private List<ExceptionLogAdapterModel> exceptionLogAdapterModels = [];
         private IEnumerable<ExceptionLogAdapterModel> selectedRows = [];
-        private bool batchDeleting;
+        private readonly BatchDeleteProgress batchDelete = new();
 
         // 明細窗：清單放不下的欄位與完整堆疊都在這裡看。開窗當下才向伺服器讀堆疊。
         private bool detailVisible;
@@ -99,8 +113,13 @@ namespace MyProject.Web.Client.Views.Admins
                 return;
             }
 
-            await ReloadOptionsAsync();
-            await ReloadAsync();
+            // 0.10.60 起選項與清單平行讀（之前依序，等待時間是兩次往返）。
+            // 回到這頁時條件還在（0.10.71 起）：網址或這次登入記住的查詢條件、頁碼與排序。
+            listQuery = ListQueryNavigator.Open();
+            initialQuery = listQuery.Initial;
+            ApplyQuery(initialQuery);
+
+            await Task.WhenAll(ReloadOptionsAsync(), ReloadAsync());
         }
 
         /// <summary>清除天數、筆數上限與 AI 設定。</summary>
@@ -124,6 +143,7 @@ namespace MyProject.Web.Client.Views.Admins
 
         private async Task ReloadAsync(bool recordSearch = false)
         {
+            listQuery?.Save(CurrentQuery());
             // 換頁、排序、查詢與刪除後都會走到這裡：勾選只在目前這一頁有效（0.9.132 起）。
             selectedRows = [];
             isLoading = true;
@@ -146,9 +166,28 @@ namespace MyProject.Web.Client.Views.Admins
             }
             finally
             {
-                isLoading = false;
+                isLoading = false;
+                hasLoaded = true;
                 StateHasChanged();
             }
+        }
+
+        /// <summary>目前的條件 → 網址（0.10.71 起）。</summary>
+        private ListQueryState CurrentQuery() => new ListQueryState()
+            .SetDateTime("from", startTime).SetDateTime("to", endTime)
+            .Set("source", selectedSource).Set("account", accountFilter).Set(ListQueryState.KeywordKey, keyword)
+            .SetPage(_pageIndex).SetSort(sortField, sortDirection, DefaultSort);
+
+        /// <summary>網址 → 工具列與清單狀態（0.10.71 起）。</summary>
+        private void ApplyQuery(ListQueryState query)
+        {
+            startTime = query.GetDateTime("from");
+            endTime = query.GetDateTime("to");
+            selectedSource = query.GetString("source");
+            accountFilter = query.GetString("account");
+            keyword = query.Keyword;
+            _pageIndex = query.Page;
+            (sortField, sortDirection) = query.Sort;
         }
 
         /// <summary>
@@ -182,6 +221,12 @@ namespace MyProject.Web.Client.Views.Admins
 
         private async Task OnSearchAsync()
         {
+            // 日期區間顛倒就不查（0.10.67 起，DateRangeRules）。
+            if (DateRangeRules.BlockIfReversed(notificationService, startTime, endTime))
+            {
+                return;
+            }
+
             _pageIndex = 1;
             logger.LogDebug("Exception log search triggered.");
             // 搜尋稽核由伺服器寫（只有按「查詢」才帶 RecordSearch）。
@@ -340,7 +385,7 @@ namespace MyProject.Web.Client.Views.Admins
             var result = await Api.DeleteAsync(item.Id);
             if (result.Success)
             {
-                ViewNotification.Warning(notificationService, "刪除成功");
+                ViewNotification.Success(notificationService, "刪除成功");
                 await ReloadAsync();
             }
             else
@@ -361,8 +406,7 @@ namespace MyProject.Web.Client.Views.Admins
                     return;
                 }
 
-                batchDeleting = true;
-                var outcome = await BatchDelete.RunAsync(items, x => x.Id.ToString(), Describe, x => Api.DeleteAsync(x.Id), logger);
+                var outcome = await BatchDelete.RunAsync(items, x => x.Id.ToString(), Describe, x => Api.DeleteAsync(x.Id), logger, batchDelete);
                 BatchDelete.Notify(notificationService, outcome);
                 await ReloadAsync();
             }
@@ -373,7 +417,7 @@ namespace MyProject.Web.Client.Views.Admins
             }
             finally
             {
-                batchDeleting = false;
+                batchDelete.Finish();
             }
 
             static string Describe(ExceptionLogAdapterModel x) => $"{x.LastOccurredAt:yyyy-MM-dd HH:mm:ss} {x.ShortExceptionType}";

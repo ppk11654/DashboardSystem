@@ -2,16 +2,35 @@
 @* 0.10.2 起放在 MyProject.Web.Client（WASM 遷移 M3）；命名空間維持不變。 *@
 @using Microsoft.AspNetCore.Components
 @using Microsoft.AspNetCore.Components.Web
+@implements IDisposable
 
 @*
-    列表頁工具列的「刪除選取（N）」（0.9.132 起）。沒有勾選時不渲染。
+    列表頁工具列的「刪除選取（N）」（0.9.132 起）。沒有勾選、也沒有在刪除時不渲染。
     用文字按鈕而非 ToolbarIconButton：筆數要一直看得到，圖示按鈕只能把它藏在提示裡。
+    刪除中（0.10.70 起，可用性報告 S6）：顯示「刪除中 n／N」（轉圈、不能再按）與「停止」；按「停止」做完當下那一筆就不再繼續，
+    按鈕變成「停止中…」。進度來自頁面傳進來的 BatchDeleteProgress（同一個實例也傳給 BatchDelete.RunAsync），這裡訂閱它重畫自己。
+    Restore="true"（0.10.71 起，可用性報告 S2）：已刪除清單的「還原選取（N）」與「還原中 n／N」（不是紅色），配 BatchRestore.RunAsync。
 *@
 
-@if (Count > 0)
+@if (Progress.IsRunning)
 {
-    <Button Danger Loading="@Busy" OnClick="HandleClickAsync">
-        刪除選取（@Count）
+    <Space Size="@("small")">
+        <SpaceItem>
+            <Button Danger="@(!Restore)" Loading="true" Class="batch-delete-progress">
+                @(Verb)中 @Progress.Done／@Progress.Total
+            </Button>
+        </SpaceItem>
+        <SpaceItem>
+            <Button Class="batch-delete-stop" Disabled="@Progress.IsStopRequested" OnClick="OnStop">
+                @(Progress.IsStopRequested ? "停止中…" : "停止")
+            </Button>
+        </SpaceItem>
+    </Space>
+}
+else if (Count > 0)
+{
+    <Button Danger="@(!Restore)" OnClick="HandleClickAsync">
+        @(Verb)選取（@Count）
     </Button>
 }
 
@@ -19,13 +38,47 @@
     [Parameter]
     public int Count { get; set; }
 
-    /// <summary>刪除進行中：按鈕轉圈並擋下重複點擊。</summary>
+    /// <summary>批次刪除的進度：執行中顯示「刪除中 n／N」與「停止」並擋下重複點擊（0.10.70 起取代原本的 Busy）。</summary>
+    [Parameter, EditorRequired]
+    public BatchDeleteProgress Progress { get; set; } = default!;
+
+    /// <summary>已刪除清單的「還原選取」（0.10.71 起）。</summary>
     [Parameter]
-    public bool Busy { get; set; }
+    public bool Restore { get; set; }
 
     [Parameter]
     public EventCallback OnClick { get; set; }
 
+    private string Verb => Restore ? "還原" : "刪除";
+
+    private BatchDeleteProgress? subscribed;
+
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(subscribed, Progress))
+        {
+            if (subscribed is not null)
+            {
+                subscribed.Changed -= OnProgressChanged;
+            }
+
+            subscribed = Progress;
+            subscribed.Changed += OnProgressChanged;
+        }
+    }
+
+    private void OnProgressChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private void OnStop() => Progress.Stop();
+
     private Task HandleClickAsync(MouseEventArgs args)
-        => OnClick.InvokeAsync();
+        => Progress.IsRunning ? Task.CompletedTask : OnClick.InvokeAsync();
+
+    public void Dispose()
+    {
+        if (subscribed is not null)
+        {
+            subscribed.Changed -= OnProgressChanged;
+        }
+    }
 }

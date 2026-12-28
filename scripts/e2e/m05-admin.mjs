@@ -38,7 +38,7 @@ async function pickOption(page, label, option) {
 }
 
 /**
- * 先搜尋帳號，等清單只剩含這個帳號的列（使用者清單依帳號排序、每頁 8 筆：接在其他腳本之後執行時，
+ * 先搜尋帳號，等清單只剩含這個帳號的列（使用者清單依帳號排序、每頁 10 筆：接在其他腳本之後執行時，
  * 前面建的帳號會把後面的帳號擠到第 2 頁，例如 explore-perm 的 e2e-perm-low、client-diagnostics 的 diag-*，e2e-wang 就找不到）。
  */
 async function findUser(page, account) {
@@ -95,7 +95,7 @@ try {
   await waitForToast(page, `已啟用「${account}」`);
   await clickRowAction(page, account, '刪除');
   await confirm(page, '刪除');
-  await waitForToast(page, '刪除成功');
+  await waitForToast(page, `已刪除「${account}」`);
   await clickToolbar(page, '顯示已刪除');
   await page.locator('.ant-table-row', { hasText: account }).first().waitFor();
   await clickRowAction(page, account, '還原');
@@ -283,7 +283,7 @@ try {
   const reader = await readerCtx.newPage();
   await login(reader, { account: readerAccount, password: readerPassword });
   await reader.goto('/myusers');
-  await reader.locator('.alert-danger').waitFor({ timeout: 60000 });
+  await reader.locator('.status-card:has(.access-denied-reason)').waitFor({ timeout: 60000 });
   const statuses = [];
   for (const [path, body] of [['/api/v1/users/search', {}], ['/api/v1/roles/search', {}], ['/api/v1/audit-logs/search', {}], ['/api/v1/email-logs/search', {}]]) {
     statuses.push(await apiAsPageUser(reader, path, { method: 'POST', body }));

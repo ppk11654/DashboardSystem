@@ -41,7 +41,7 @@ public static class SystemParameterCatalog
 
     private const string ModelNote = "空白代表使用 AiSettings:Model（設定檔的預設模型）。Azure OpenAI 請填部署名稱；端點與金鑰共用預設設定。新模型記得在 AiPricingSettings 補費率，否則記為未定價。";
 
-    private const string CapacityNote = "磁碟包含程式、資料庫、備份、日誌與各資料目錄所在的每一顆；預估天數依每日容量快照的成長速度推算，快照少於 7 天時不預估。";
+    private const string CapacityNote = "磁碟包含程式、資料庫、備份、日誌與各資料目錄所在的每一顆；預估天數依每日容量快照的成長速度推算，快照少於 7 天時不預估。紅燈與橙燈的百分比、GB 也是「系統健康監控」磁碟空間一項的門檻（異常、警示），下次打開那一頁就生效。";
 
     private const string QuotaNote = "以「Token 用量」記錄的台幣費用加總，未定價的模型以 0 計；達 80% 與 100% 各通知一次。";
 
@@ -227,12 +227,6 @@ public static class SystemParameterCatalog
         Define<BackupSettings, int>(BackupSettings.SectionName, x => x.KeepCount, GroupBackup,
             "備份保留份數", "保留最新幾份系統備份，較舊的在下一次備份成功後刪除（備份失敗時不刪）。",
             "下一次備份成功時（預設每天 02:00）", unit: "份", zeroMeaning: "不自動刪除舊備份", isRetention: true),
-        Define<BackupSettings, bool>(BackupSettings.SectionName, x => x.IncludeAiCallLogs, GroupBackup,
-            "備份 AI 對話內容", "是否一併備份 AI 對話紀錄的內容檔。內容含日誌與例外堆疊、檔案較大，預設不備份。",
-            "下一次備份起"),
-        Define<BackupSettings, bool>(BackupSettings.SectionName, x => x.IncludeAiAgentConversations, GroupBackup,
-            "備份 Agent 對話", "是否一併備份 Agent 對話的內容檔。不備份時，還原後對話清單仍在但點開會提示內容已不存在；預設不備份。",
-            "下一次備份起"),
 
         Define<SystemReportSettings, string>(SystemReportSettings.SectionName, x => x.DailyTime, GroupSystemReport,
             "日報產生時間", "每天幾點產生系統巡檢日報（24 小時制 HH:mm），報告涵蓋前一天 00:00～24:00。要不要產生在「排程作業」頁的「系統巡檢日報」開關。有紅燈或橙燈才通知管理員並寄信。",

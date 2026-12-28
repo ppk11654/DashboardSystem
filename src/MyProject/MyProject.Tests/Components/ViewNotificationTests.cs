@@ -12,7 +12,7 @@ namespace MyProject.Tests.Components;
 
 /// <summary>
 /// 右下角通知（0.9.129 起）：錯誤與真正的警告附「複製」按鈕、不自動關閉，並在顯示當下寫一筆日誌；
-/// 成功訊息（沿用 Warning）與 Info 維持原樣。
+/// 成功（<see cref="ViewNotification.Success"/>，0.10.62 起綠色）、提醒（Warning）與 Info 自動關閉、不寫日誌。
 ///
 /// 放進 <see cref="IntegrationHostCollection"/>：<see cref="ViewNotification"/> 的 logger 是行程層級的靜態欄位，
 /// 啟動真實 host 的測試會把它換掉，平行執行時這裡收到的日誌就不準。
@@ -26,7 +26,7 @@ public sealed class ViewNotificationTests : ComponentTestBase
     {
         ToastCopyButtonTests.AddCopyServices(Services);
         // 正式環境由 Program.cs 設定（0.10.2 起 ViewNotification 放在 Client 專案，追蹤碼來源由主機提供）。
-        ViewNotification.UseTraceCodeProvider(() => TraceCode.Current);
+        ViewNotification.UseTraceCodeProvider(CurrentTraceCode);
     }
 
     [Fact]
@@ -39,7 +39,7 @@ public sealed class ViewNotificationTests : ComponentTestBase
                 "系統訊息",
                 "名稱重複",
                 "錯誤追蹤碼：ABCD1234",
-                "時間：2026/10/19 14:03:22",
+                "時間：2026-10-19 14:03:22",
                 "頁面：https://host/Categories"),
             text);
     }
@@ -135,7 +135,7 @@ public sealed class ViewNotificationTests : ComponentTestBase
         var container = Render<AntContainer>();
         var reported = new List<Exception>();
         var exception = new InvalidOperationException("boom");
-        ViewNotification.UseTraceCodeProvider(() => "APIFAIL1");
+        ViewNotification.UseTraceCodeProvider(() => ("APIFAIL1", false));
         ViewNotification.UseErrorCapture(ex =>
         {
             reported.Add(ex);
@@ -149,7 +149,7 @@ public sealed class ViewNotificationTests : ComponentTestBase
         finally
         {
             ViewNotification.UseErrorCapture(_ => null);
-            ViewNotification.UseTraceCodeProvider(() => TraceCode.Current);
+            ViewNotification.UseTraceCodeProvider(CurrentTraceCode);
         }
 
         Assert.Same(exception, Assert.Single(reported));   // 業務拒絕（Error）不回報
@@ -157,13 +157,93 @@ public sealed class ViewNotificationTests : ComponentTestBase
         Assert.Contains(buttons, x => x.Instance.Description == "匯出失敗" && x.Instance.TraceCode == "CAUGHT23");
     }
 
+    /// <summary>
+    /// 可用性報告 P3（0.10.66 起）：剛才失敗的 API 是伺服器錯誤（5xx）時，錯誤通知直接把追蹤碼顯示在畫面上；
+    /// 名稱重複這類業務拒絕（4xx）只放在「複製」內容；說明文字裡已經有同一個碼（伺服器自己附的）就不重複。
+    /// </summary>
+    [Theory]
+    [InlineData(true, "讀取失敗", "讀取失敗（錯誤追蹤碼：SRV50001）")]
+    [InlineData(false, "名稱重複", "名稱重複")]
+    [InlineData(true, "匯出失敗（錯誤追蹤碼：SRV50001）", "匯出失敗（錯誤追蹤碼：SRV50001）")]
+    public void Error_ShouldShowTheTraceCodeOnlyForServerErrors(bool serverError, string description, string expected)
+    {
+        var notificationService = Services.GetRequiredService<NotificationService>();
+        var container = Render<AntContainer>();
+        ViewNotification.UseTraceCodeProvider(() => ("SRV50001", serverError));
+        try
+        {
+            ViewNotification.Error(notificationService, description);
+        }
+        finally
+        {
+            ViewNotification.UseTraceCodeProvider(CurrentTraceCode);
+        }
+
+        container.WaitForAssertion(() =>
+            Assert.Equal(expected, container.Find(".ant-notification-notice-description").TextContent.Trim()));
+        Assert.Equal("SRV50001", container.FindComponent<ToastCopyButton>().Instance.TraceCode);
+    }
+
+    /// <summary>可用性報告 P3（0.10.66 起）：表單驗證失敗不論錯幾個欄位只跳一則（以前每個錯誤各一張、不會自動關）。</summary>
+    [Fact]
+    public void ValidationErrors_ShouldShowOneNotificationWhateverTheCount()
+    {
+        var notificationService = Services.GetRequiredService<NotificationService>();
+        var container = Render<AntContainer>();
+
+        ViewNotification.ValidationErrors(notificationService, []);
+        Assert.Empty(container.FindAll(".ant-notification-notice"));
+
+        ViewNotification.ValidationErrors(notificationService, ["請輸入名稱"]);
+        container.WaitForAssertion(() => Assert.Single(container.FindAll(".ant-notification-notice")));
+        Assert.Equal("請輸入名稱", container.Find(".ant-notification-notice-description").TextContent.Trim());
+
+        ViewNotification.ValidationErrors(notificationService, ["請輸入名稱", "請選擇分類", "請輸入開始日期"]);
+        container.WaitForAssertion(() => Assert.Equal(2, container.FindAll(".ant-notification-notice").Count));
+        Assert.Contains(container.FindAll(".ant-notification-notice-description"),
+            x => x.TextContent.Trim() == "有 3 個欄位需要修正，請看欄位下方的紅字。");
+    }
+
     [Fact]
     public void PlainConfig_ShouldKeepTheDefaultDuration_AndHaveNoButton()
     {
-        var config = ViewNotification.BuildConfig("系統訊息", "新增成功", NotificationType.Warning);
+        var config = ViewNotification.BuildConfig("系統訊息", "目前沒有可複製的日誌。", NotificationType.Warning);
 
         Assert.Null(config.Duration);
         Assert.Null(config.Btn);
+    }
+
+    /// <summary>
+    /// 成功通知停留 8 秒（0.10.62 使用者實測）：存檔時視線在畫面中央的對話窗，
+    /// 預設的 4.5 秒常常等到注意到右下角時已經快消失了。
+    /// </summary>
+    [Fact]
+    public void SuccessConfig_ShouldBeGreen_StayLongerThanTheDefault_AndHaveNoButton()
+    {
+        var config = ViewNotification.BuildSuccessConfig("新增成功");
+
+        Assert.Equal(NotificationType.Success, config.NotificationType);
+        Assert.Equal(8, config.Duration);
+        Assert.Equal(NotificationPlacement.BottomRight, config.Placement);
+        Assert.Null(config.Btn);
+    }
+
+    /// <summary>
+    /// 0.10.62 起成功訊息是綠色打勾（以前沿用橘色警告圖示，使用者會學到「橘色＝沒事」而忽略真正的警告）。
+    /// </summary>
+    [Fact]
+    public void Success_ShouldShowTheGreenSuccessIcon_AndCloseByItself()
+    {
+        var notificationService = Services.GetRequiredService<NotificationService>();
+        var container = Render<AntContainer>();
+
+        ViewNotification.Success(notificationService, "新增成功");
+
+        container.WaitForAssertion(() =>
+            Assert.Equal("新增成功", container.Find(".ant-notification-notice-description").TextContent.Trim()));
+        Assert.NotEmpty(container.FindAll(".ant-notification-notice-icon-success"));
+        Assert.Empty(container.FindAll(".ant-notification-notice-icon-warning"));
+        Assert.Empty(container.FindComponents<ToastCopyButton>());
     }
 
     [Fact]
@@ -174,7 +254,8 @@ public sealed class ViewNotificationTests : ComponentTestBase
         ViewNotification.UseLoggerFactory(factory);
         try
         {
-            ViewNotification.Warning(notificationService, "新增成功");
+            ViewNotification.Success(notificationService, "新增成功");
+            ViewNotification.Warning(notificationService, "目前沒有可複製的日誌。");
             ViewNotification.Info(notificationService, "正在送出");
             ViewNotification.Error(notificationService, "名稱重複");
             ViewNotification.UnexpectedError(notificationService, "匯出失敗", new InvalidOperationException("boom"));
@@ -218,6 +299,10 @@ public sealed class ViewNotificationTests : ComponentTestBase
             "右下角通知一律透過 ViewNotification 開啟（才有複製按鈕與日誌）："
                 + Environment.NewLine + string.Join(Environment.NewLine, violations));
     }
+
+    /// <summary>測試裡的追蹤碼來源：目前這次互動的碼，不當成伺服器錯誤（正式環境是 <c>ApiClient.TakeLastFailure</c>）。</summary>
+    private static (string Code, bool ServerError)? CurrentTraceCode()
+        => TraceCode.Current is { } code ? (code, false) : null;
 
     /// <summary>記下每一筆日誌的等級與通知內文（結構化參數 NotificationText）。</summary>
     private sealed class CapturingLoggerFactory : ILoggerFactory, ILogger

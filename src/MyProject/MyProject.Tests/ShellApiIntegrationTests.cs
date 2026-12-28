@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -34,6 +35,7 @@ public sealed class ShellApiIntegrationTests : IClassFixture<ApiTestApplicationF
     [InlineData("/api/v1/shell/info")]
     [InlineData("/api/v1/shell/menu")]
     [InlineData("/api/v1/shell/help?route=/Profile")]
+    [InlineData("/api/v1/shell/help/search?q=help")]
     [InlineData("/api/v1/notifications/summary")]
     [InlineData("/api/v1/announcements/active")]
     [InlineData("/api/v1/profile")]
@@ -110,6 +112,47 @@ public sealed class ShellApiIntegrationTests : IClassFixture<ApiTestApplicationF
         Assert.Contains(SidebarMenuService.MenuPermissionMap.Keys, id => Flatten(adminMenu.Items).Any(x => x.Id == id));
     }
 
+    /// <summary>
+    /// 只剩一個子項的群組直接攤平（0.10.75 起，可用性報告 S4）：例如「系統管理 › 管理助理 › 系統管理助理」變成「系統管理 › 系統管理助理」；
+    /// 側邊選單沒有登出項。只看選單檔與 API 的結果，不寫死群組名稱：CRUD 產生器在群組裡加了第二頁，群組就該回來。
+    /// </summary>
+    [Fact]
+    public async Task Menu_ShouldFlattenGroupsWithOneVisibleItem_AndHaveNoLogout()
+    {
+        using var admin = await SignedInClientAsync(await AddUserAsync(isAdmin: true));
+        var menu = await GetAsync<ShellMenuDto>(admin, "/api/v1/shell/menu");
+        var shown = Flatten(menu.Items).ToList();
+
+        Assert.DoesNotContain(shown, x => x.SubMenu.Count == 1);
+        Assert.DoesNotContain(shown, x => x.Url.Contains("logout", StringComparison.OrdinalIgnoreCase));
+
+        // 選單檔裡只有一個子項的群組（管理員全部看得到）：群組不見、子項還在；兩個以上的群組照舊。
+        using var document = JsonDocument.Parse(File.ReadAllText(SourceTree.WebFile(Path.Combine("Datas", "Menu.json"))));
+        var groups = Groups(document.RootElement).ToList();
+        Assert.Contains(groups, x => x.ChildIds.Count == 1);
+        var flattened = groups.Where(x => x.ChildIds.Count == 1).Select(x => x.Id).ToHashSet();
+        foreach (var (id, childIds) in groups)
+        {
+            Assert.Equal(!flattened.Contains(id), shown.Any(x => x.Id == id));
+            Assert.All(childIds.Where(x => !flattened.Contains(x)), childId => Assert.Contains(shown, x => x.Id == childId));
+        }
+
+        static IEnumerable<(int Id, List<int> ChildIds)> Groups(JsonElement items)
+        {
+            foreach (var item in items.EnumerateArray())
+            {
+                if (item.TryGetProperty("subMenu", out var sub) && sub.GetArrayLength() > 0)
+                {
+                    yield return (item.GetProperty("id").GetInt32(), sub.EnumerateArray().Select(x => x.GetProperty("id").GetInt32()).ToList());
+                    foreach (var nested in Groups(sub))
+                    {
+                        yield return nested;
+                    }
+                }
+            }
+        }
+    }
+
     [Fact]
     public async Task Help_ShouldReturnRenderedSections_AndRejectUnknownRoutes()
     {
@@ -122,6 +165,55 @@ public sealed class ShellApiIntegrationTests : IClassFixture<ApiTestApplicationF
 
         var missing = await client.GetAsync("/api/v1/shell/help?route=/no-such-page");
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    /// <summary>0.10.72 起：章節帶 <c>### </c> 小節，編輯窗的說明鈕直接開到那一段。</summary>
+    [Fact]
+    public async Task Help_ShouldIncludeTheSubsectionsOfEachSection()
+    {
+        using var client = await SignedInClientAsync(await AddUserAsync(isAdmin: true));
+
+        var help = await GetAsync<HelpDocumentDto>(client, "/api/v1/shell/help?route=/categories");
+
+        var buttons = help.Sections.Single(x => x.Heading.StartsWith("三、", StringComparison.Ordinal));
+        var dialog = Assert.Single(buttons.Subsections, x => x.Heading == "新增／修改分類視窗");
+        Assert.Contains("<table", dialog.Html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<h3", dialog.Html, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 0.10.72 起（可用性報告 S5）：搜尋全部說明只找看得到的頁面 —— 管理員找得到使用者管理，一般使用者找不到；
+    /// 不在選單的頁面（變更密碼）誰都找得到。
+    /// </summary>
+    [Fact]
+    public async Task HelpSearch_ShouldOnlyReturnPagesTheUserCanOpen()
+    {
+        using var admin = await SignedInClientAsync(await AddUserAsync(isAdmin: true));
+        using var plain = await SignedInClientAsync(await AddUserAsync(isAdmin: false));
+
+        var adminHits = await GetAsync<List<HelpSearchHitDto>>(admin, $"/api/v1/shell/help/search?q={Uri.EscapeDataString("鎖定")}");
+        var plainHits = await GetAsync<List<HelpSearchHitDto>>(plain, $"/api/v1/shell/help/search?q={Uri.EscapeDataString("鎖定")}");
+
+        Assert.Contains(adminHits, x => x.Route == "/myusers");
+        Assert.DoesNotContain(plainHits, x => x.Route == "/myusers");
+        Assert.Contains(plainHits, x => x.Route == "/ChangePassword");
+        Assert.All(adminHits.Concat(plainHits), x => Assert.Contains("鎖定", x.Snippet, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("%20%20")]
+    [InlineData("123456789012345678901234567890123456789012345678901")]
+    public async Task HelpSearch_WithABlankOrTooLongQuery_ShouldReturn400WithTheReason(string query)
+    {
+        using var client = await SignedInClientAsync(await AddUserAsync(isAdmin: false));
+
+        var response = await client.GetAsync($"/api/v1/shell/help/search?q={query}");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<ApiResult<object>>();
+        Assert.False(body!.Success);
+        Assert.Contains(body.Errors!.SelectMany(x => x.Value), x => x.Contains("搜尋", StringComparison.Ordinal));
     }
 
     [Fact]

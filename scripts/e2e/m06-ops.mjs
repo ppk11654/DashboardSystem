@@ -55,11 +55,11 @@ try {
     await page.goto('/log-level-setting');
     await page.waitForSelector('.log-level-choices', { timeout: 60000 });
     check(await isWasmPage(page), '日誌等級頁不是 WASM');
-    await page.locator('.log-level-choice', { hasText: /^\s*warn/i }).locator('input').check();
+    await page.locator('.log-level-choice', { hasText: /警告（WARN）/ }).locator('input').check();
     await clickToolbar(page, '套用');
-    await page.locator('.ant-message-notice', { hasText: '已套用日誌等級' }).waitFor({ timeout: 15000 });
+    await waitForToast(page, '已套用日誌等級');
     await clickToolbar(page, '還原為系統預設等級');
-    await page.locator('.ant-message-notice', { hasText: '已還原為系統預設等級' }).waitFor({ timeout: 15000 });
+    await waitForToast(page, '已還原為系統預設等級');
     const apply = audits('LogLevel.Apply', since);
     const restore = audits('LogLevel.Restore', since);
     check(apply.length === 1 && restore.length === 1, `稽核 ${apply.length}/${restore.length}`);
@@ -69,7 +69,7 @@ try {
   await step('M6-O2', '提示詞：存成第 3 版、切回內建預設（稽核 version=3、version=default）', async () => {
     await page.goto('/prompt-templates');
     await page.waitForSelector('.prompt-table', { timeout: 60000 });
-    await page.locator('.prompt-main button', { hasText: '編輯' }).first().click();
+    await page.locator('.prompt-main button', { hasText: '修改' }).first().click();
     const dialog = page.locator('.ant-modal-content:visible');
     await dialog.locator('textarea').first().fill('E2E 第三版：請先列出錯誤次數最多的三種訊息。');
     await dialog.locator('textarea').first().press('Tab');
@@ -143,11 +143,12 @@ try {
     const pdf = await download(page, () => clickToolbar(page, '下載全部頁籤的 PDF 報表'));
     check(pdf.bytes.subarray(0, 4).toString() === '%PDF', 'PDF 不是 PDF');
     await page.locator('.ant-tabs-tab', { hasText: '明細（3）' }).click();
-    await page.locator('.ant-tabs-tabpane-active .ant-table-row', { hasText: '10:00:00' }).locator('button', { hasText: '詳細' }).click();
+    await page.locator('.ant-tabs-tabpane-active .ant-table-row', { hasText: '10:00:00' }).locator('button', { hasText: '查看' }).click();
     await page.waitForSelector('.ant-modal-content:visible', { timeout: 15000 });
     await page.locator('.ant-modal-content:visible button.toolbar-icon-button', { hasText: '查看這次呼叫' }).click();
-    await page.waitForURL(/ai-call-logs\?callId=00000000-0000-4000-8000-000000000002/i, { timeout: 30000 });
-    await page.waitForSelector('.ant-modal-content:visible', { timeout: 60000 });
+    // 0.10.71 起清單一讀完，網址就換成目前的查詢條件（`?callId=` 是一次性的深連結、不留在網址），所以只等路徑，再等 AI 對話紀錄的明細窗。
+    await page.waitForURL(/\/ai-call-logs/i, { timeout: 30000 });
+    await page.waitForSelector('.ai-call-log-modal .ant-modal-content', { state: 'visible', timeout: 60000 });
     const exports = audits('TokenUsage.Export', since);
     check(exports.length === 2, `匯出稽核 ${exports.length} 筆`);
     return `${csv.name}、${pdf.name}；${exports.map((x) => x.Detail).join(' | ')}`;
@@ -167,7 +168,7 @@ try {
     await page.locator('.log-view-text-filters input').first().fill(seedTag);
     await clickToolbar(page, '查詢');
     await waitForCount(page, '.log-view-table .ant-table-row', 5);
-    const file = await download(page, () => clickToolbar(page, '匯出本次查詢結果（原始 nlog 格式）'));
+    const file = await download(page, () => clickToolbar(page, '匯出本次查詢結果（日誌檔原文）'));
     check(file.bytes[0] === 0xef && file.bytes[1] === 0xbb && file.bytes[2] === 0xbf, '沒有 BOM');
     check(file.bytes.toString('utf8').split('\n').filter((x) => x.includes(seedTag)).length === 5, '匯出筆數不對');
     const export_ = audits('LogViewer.Export', since);

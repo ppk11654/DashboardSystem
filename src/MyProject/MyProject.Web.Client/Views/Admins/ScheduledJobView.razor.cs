@@ -24,11 +24,17 @@ namespace MyProject.Web.Client.Views.Admins
 
         private ScheduledJobOverviewDto? overview;
         private bool isLoading;
+
+        /// <summary>第一次讀取結束了沒（成功或失敗都算）：還沒時表格顯示骨架列（0.10.60 起，LoadingPlaceholders）。</summary>
+        private bool hasLoaded;
         private string RoleMessage = string.Empty;
         private bool isAccessChecked;
 
         private bool runsVisible;
         private bool isRunsLoading;
+
+        /// <summary>這次開窗的執行紀錄讀完了沒（成功或失敗都算）：還沒時表格顯示骨架列（0.10.60 起，LoadingPlaceholders）。</summary>
+        private bool runsLoaded;
         private string runsTitle = "執行紀錄";
         private List<ScheduledJobRunDto> runs = [];
 
@@ -106,6 +112,7 @@ namespace MyProject.Web.Client.Views.Admins
             finally
             {
                 isLoading = false;
+                hasLoaded = true;
             }
 
             await UpdateAutoRefreshAsync();
@@ -148,7 +155,7 @@ namespace MyProject.Web.Client.Views.Admins
                 }
 
                 Logger.LogInformation("Scheduled job triggered manually. JobName={JobName}", item.Name);
-                ViewNotification.Warning(NotificationService, $"已開始執行「{item.DisplayName}」。");
+                ViewNotification.Success(NotificationService, $"已開始執行「{item.DisplayName}」。");
                 await ReloadAsync();
             }
             catch (Exception ex)
@@ -162,6 +169,13 @@ namespace MyProject.Web.Client.Views.Admins
         {
             try
             {
+                // 停用要先確認（0.10.67 起，可用性報告 P4）：停用每日備份後可能好幾天後才發現沒有備份。啟用不必確認。
+                if (!enabled && !await ConfirmDialog.AskDestructiveAsync(ModalService, "停用排程作業",
+                        $"停用「{item.DisplayName}」後不會再依排程執行，直到重新啟用（仍可按「立即執行」）。確定要停用嗎？", "停用"))
+                {
+                    return;
+                }
+
                 var result = await Api.SetEnabledAsync(item.Name, enabled);
                 if (!result.Success)
                 {
@@ -171,7 +185,7 @@ namespace MyProject.Web.Client.Views.Admins
                 }
 
                 Logger.LogInformation("Scheduled job enabled state changed from the page. JobName={JobName}, Enabled={Enabled}", item.Name, enabled);
-                ViewNotification.Warning(NotificationService, enabled
+                ViewNotification.Success(NotificationService, enabled
                     ? $"已啟用「{item.DisplayName}」，從下一個時段開始依排程執行。"
                     : $"已停用「{item.DisplayName}」，不會再依排程執行（仍可按「立即執行」）。");
                 await ReloadAsync();
@@ -188,6 +202,9 @@ namespace MyProject.Web.Client.Views.Admins
         {
             runsTitle = $"執行紀錄：{item.DisplayName}";
             runsVisible = true;
+            // 0.10.60 起每次開窗先清掉上一個作業的紀錄，讀到前顯示骨架（不會先看到別的作業的資料）。
+            runs = [];
+            runsLoaded = false;
             isRunsLoading = true;
             try
             {
@@ -209,6 +226,7 @@ namespace MyProject.Web.Client.Views.Admins
             finally
             {
                 isRunsLoading = false;
+                runsLoaded = true;
             }
         }
 
@@ -258,7 +276,7 @@ namespace MyProject.Web.Client.Views.Admins
             }
         }
 
-        private static string LocalText(DateTime local) => local.ToString("yyyy-MM-dd HH:mm:ss");
+        private static string LocalText(DateTime local) => local.ToString(DisplayFormats.DateTimeSeconds);
 
         private static string DurationText(long milliseconds)
             => milliseconds < 1000 ? $"{milliseconds} ms" : $"{milliseconds / 1000d:0.#} 秒";

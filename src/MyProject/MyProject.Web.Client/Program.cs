@@ -1,4 +1,4 @@
-using AntDesign;
+﻿using AntDesign;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Components.WebAssembly.Hosting;
 using Microsoft.Extensions.Logging;
@@ -31,9 +31,19 @@ public static class ClientProgram
         builder.Services.AddSingleton(apiAddress);
         builder.Services.AddScoped(_ => apiAddress.CreateHttpClient());
         builder.Services.AddScoped<TokenStore>();
+        // 換頁攔截（0.10.68 起）：編輯視窗有未儲存的變更時，站內換頁先問、關分頁出瀏覽器提示；ClientSession 強制換頁前放行。
+        builder.Services.AddScoped<UnsavedChanges>();
+        // 清單條件的網址與記憶（0.10.71 起，可用性報告 S2）：回到清單時條件還在；登出、登入整頁重新載入時清掉。
+        builder.Services.AddScoped<ListQueryNavigator>();
+        // 從編輯窗打開操作說明（0.10.72 起，可用性報告 S5）：DialogHelpButton → 版面上的說明窗。
+        builder.Services.AddScoped<PageHelpLauncher>();
         builder.Services.AddScoped<ClientSession>();
         // 瀏覽器的連線狀態（0.10.11 起，WASM 遷移 M12）：離線提示列、ApiClient 的離線訊息。
         builder.Services.AddScoped<ClientConnectivity>();
+        // 伺服器連不連得上（0.10.63 起）：ApiClient 回報、頂端連線狀態列顯示；連不上的期間不送出一般請求。
+        builder.Services.AddScoped<ServerReachability>();
+        // 前景請求計數（0.10.60 起）：頂端細進度條；ApiClient 每次送出時計數。
+        builder.Services.AddSingleton<ClientActivity>();
         builder.Services.AddScoped<ApiClient>();
         // 登入相關頁面與啟動頁的公開設定（0.10.8 起，WASM 遷移 M9）。
         builder.Services.AddScoped<LoginPageSettingsSource>();
@@ -116,10 +126,9 @@ public static class ClientProgram
         // 右下角通知（ViewNotification）：日誌寫到瀏覽器主控台，追蹤碼取最近一次失敗的 API 回應；
         // UnexpectedError 的例外另外回報到伺服器，通知上附的是那筆回報的追蹤碼（0.10.36 起）。
         ViewNotification.UseLoggerFactory(host.Services.GetRequiredService<ILoggerFactory>());
-        ViewNotification.UseTraceCodeProvider(ApiClient.TakeLastFailureTraceId);
+        ViewNotification.UseTraceCodeProvider(ApiClient.TakeLastFailure);
         ViewNotification.UseErrorCapture(exception => errorCapture.Capture("caught", exception));
 
         await host.RunAsync();
     }
 }
-

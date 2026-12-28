@@ -410,7 +410,8 @@ Update-Source 'MyProject.Web/Datas/Menu.json' "選單（id $menuId）" "`"url`":
 
 Update-Source 'MyProject.Web/Shell/SidebarMenuService.cs' '選單權限對照' "] = MagicObjectHelper.$permConst," {
     param($t)
-    Insert-Before $t "        [4] = MagicObjectHelper.角色_登出," "        [$menuId] = MagicObjectHelper.$permConst,`n"
+    # 0.10.75 起選單沒有「登出」（之前以 [4] = 角色_登出 為錨點、插在它之前），改插在最後一個資料定義頁之後。
+    Insert-After $t "        [52] = MagicObjectHelper.角色_團隊清單,`n" "        [$menuId] = MagicObjectHelper.$permConst,`n"
 }
 
 if ($AdminOnly) {
@@ -468,9 +469,9 @@ Update-Source 'MyProject.Business/Services/DataAccess/SoftDeletePurgeService.cs'
 
 Update-Source 'MyProject.Web/DataRetention/DataRetentionOverviewService.cs' '資料保留與清理（已刪除資料）' "`"deleted-$routeKey`"" {
     param($t)
-    # 產生的頁面不接 ?deleted=1，「前往」連到一般清單。
+    # 「前往」帶 ?deleted=1：產生的頁面經 ListQueryNavigator.Open() 讀得懂，直接打開「顯示已刪除」（同內建五頁）。
     $label = '資料保留與清理（已刪除資料）'
-    $t = Insert-AfterRequired $t "            (nameof(Category), `"deleted-category`", `"已刪除的分類`", `"/categories?deleted=1`"),`n" "            (nameof($Name), `"deleted-$routeKey`", `"已刪除的$item`", `"$Route`"),`n" $label
+    $t = Insert-AfterRequired $t "            (nameof(Category), `"deleted-category`", `"已刪除的分類`", `"/categories?deleted=1`"),`n" "            (nameof($Name), `"deleted-$routeKey`", `"已刪除的$item`", `"$Route`?deleted=1`"),`n" $label
     $t = Insert-AfterRequired $t "        `"deleted-category`" => nameof(Category),`n" "        `"deleted-$routeKey`" => nameof($Name),`n" $label
     Insert-AfterRequired $t "        nameof(Category) => AuditActions.Category.Purge,`n" "        nameof($Name) => AuditActions.$Name.Purge,`n" $label
 }
@@ -552,6 +553,7 @@ if (-not $SkipMigration) {
             SystemSettings__ExternalFileSystem__DataProtectionKeyPath = (Join-Path $isolated 'Keys')
             SystemSettings__ExternalFileSystem__BackupPath      = (Join-Path $isolated 'Backup')
             SystemSettings__ExternalFileSystem__AuditKeyPath    = (Join-Path $isolated 'AuditKey')
+            SystemSettings__ExternalFileSystem__DataRootPath    = $isolated
         }
         $saved = @{}
         foreach ($key in $environment.Keys) {

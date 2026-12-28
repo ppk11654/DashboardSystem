@@ -6,6 +6,7 @@ using MyProject.Models.Systems;
 using MyProject.Share.Helpers;
 using MyProject.Web.Client.Api;
 using MyProject.Web.Client.Auth;
+using MyProject.Web.Client.Commons;
 using MyProject.Web.Client.Layout;
 using MyProject.Web.Components.Commons;
 
@@ -61,6 +62,9 @@ namespace MyProject.Web.Client.Views.Admins
 
         private DataRetentionOverviewDto? overview;
         private bool isLoading;
+
+        /// <summary>第一次讀取結束了沒（成功或失敗都算）：還沒時表格顯示骨架列（0.10.60 起，LoadingPlaceholders）。</summary>
+        private bool hasLoaded;
         private string RoleMessage = string.Empty;
         private bool isAccessChecked;
 
@@ -117,15 +121,18 @@ namespace MyProject.Web.Client.Views.Admins
                 }
                 else
                 {
-                    ViewNotification.Error(NotificationService, "讀取資料保留資訊時發生未預期的錯誤，請稍後再試或聯絡系統管理員。", result.UserMessage());
+                    ViewNotification.Error(NotificationService, "讀取資料保留資訊失敗：" + result.UserMessage());
                 }
             }
             finally
             {
                 isLoading = false;
+                hasLoaded = true;
             }
 
             UpdateAutoRefresh();
+            // 清除後在背景重讀（不等待）時沒有事件替它重畫，要自己畫（0.10.65 起）。
+            StateHasChanged();
             return loaded;
         }
 
@@ -160,7 +167,7 @@ namespace MyProject.Web.Client.Views.Admins
                 }
 
                 var expected = related.Sum(x => x.Expected ?? 0);
-                if (!await ConfirmDialog.AskDestructiveAsync(ModalService, "立即清理", BuildConfirmContent(current, related, expected), "立即清理"))
+                if (!await ConfirmDialog.AskIrreversibleAsync(ModalService, "立即清理", BuildConfirmContent(current, related, expected), "立即清理", ConfirmDialog.ConfirmWord))
                 {
                     return;
                 }
@@ -174,7 +181,7 @@ namespace MyProject.Web.Client.Views.Admins
                 }
 
                 Logger.LogInformation("Data retention purge triggered manually. JobName={JobName}, Expected={Expected}", jobName, expected);
-                ViewNotification.Warning(NotificationService, result.Message);
+                ViewNotification.Success(NotificationService, result.Message);
                 await ReloadAsync();
             }
             catch (Exception ex)
@@ -242,6 +249,9 @@ namespace MyProject.Web.Client.Views.Admins
         /// 「清除」。⚠️ 第一行的 customVisible = true 不可移動（同 FormModalFlow 的說明）：AntDesign 已先送出關窗，
         /// 這裡搶回來，之後由 RunOkAsync 的結果決定開關 —— 確認窗按取消時留在這個窗。
         /// </summary>
+        /// <summary>「清除」送出中轉圈、不能再按（0.10.65 起，可用性報告 P1）。</summary>
+        private readonly FormSaveFeedback purgeFeedback = new();
+
         private async Task OnCustomPurgeOkAsync()
         {
             customVisible = true;
@@ -255,7 +265,7 @@ namespace MyProject.Web.Client.Views.Admins
         /// <summary>實際清除（伺服器刪資料、寫稽核）；回傳 true 表示完成、可以關窗。</summary>
         private async Task<bool> RunCustomPurgeAsync()
         {
-            if (customRow is not { } row || !CanRunCustomPurge)
+            if (customRow is not { } row || !CanRunCustomPurge || purgeFeedback.IsSaving)
             {
                 return false;
             }
@@ -268,17 +278,17 @@ namespace MyProject.Web.Client.Views.Admins
                 return false;
             }
 
-            if (!await ConfirmDialog.AskDestructiveAsync(ModalService, "自訂清除",
+            if (!await ConfirmDialog.AskIrreversibleAsync(ModalService, "自訂清除",
                     $"將依「{Describe(cutoff)}」刪除「{row.Label}」約 {preview.Data:N0} {row.CountUnit}{(row.Note is { } note ? $"，{note}" : string.Empty)}。\n此動作無法復原，也不會改到系統參數的保留天數。",
-                    "清除"))
+                    "清除", ConfirmDialog.ConfirmWord))
             {
                 return false;
             }
 
-            var result = await Api.CustomPurgeAsync(row.Key, cutoff);
+            var result = await purgeFeedback.WhileSavingAsync(StateHasChanged, () => Api.CustomPurgeAsync(row.Key, cutoff));
             if (!result.Success || result.Data is not { } outcome)
             {
-                ViewNotification.Error(NotificationService, "清除資料時發生未預期的錯誤，請稍後再試或聯絡系統管理員。", result.UserMessage());
+                ViewNotification.Error(NotificationService, "清除資料失敗：" + result.UserMessage());
                 return false;
             }
 
@@ -292,10 +302,10 @@ namespace MyProject.Web.Client.Views.Admins
             }
             else
             {
-                ViewNotification.Warning(NotificationService, message);
+                ViewNotification.Success(NotificationService, message);
             }
 
-            await ReloadAsync();
+            _ = ReloadAsync(); // 完成直接關窗，清單在背景重讀（0.10.65 起）
             return true;
         }
 

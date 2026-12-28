@@ -10,7 +10,11 @@
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
-$solution = "src/MyProject/DashboardSystem.slnx"
+$solutionFiles = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot "src/MyProject") -Filter "*.slnx" -File)
+if ($solutionFiles.Count -ne 1) {
+    throw "Expected exactly one solution file under src/MyProject, found $($solutionFiles.Count)."
+}
+$solution = Join-Path "src/MyProject" $solutionFiles[0].Name
 
 # 覆蓋率（0.10.34 起）：測試步驟順便蒐集（測試只跑一次），Coverage 步驟檢查門檻（scripts/Test-CoverageThreshold.ps1）。
 # 結果放在系統暫存資料夾，每次執行前清空；跑完保留，門檻沒過時可以打開 Cobertura 檔查是哪幾行。

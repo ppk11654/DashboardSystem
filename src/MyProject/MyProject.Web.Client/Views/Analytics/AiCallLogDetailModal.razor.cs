@@ -32,10 +32,10 @@ namespace MyProject.Web.Client.Views.Analytics
         private static readonly IReadOnlyList<(string Key, string Label)> Views =
         [
             (ViewConversation, "完整對話"),
-            (ViewPrompt, "送出 Prompt"),
-            (ViewResponse, "取得 Response"),
-            (ViewRawRequest, "原始 Request"),
-            (ViewRawResponse, "原始 Response"),
+            (ViewPrompt, "送出內容"),
+            (ViewResponse, "回覆內容"),
+            (ViewRawRequest, "原始送出資料"),
+            (ViewRawResponse, "原始回覆資料"),
         ];
 
         [Inject]
@@ -182,7 +182,7 @@ namespace MyProject.Web.Client.Views.Analytics
                 var request = content.RawRequest ?? new AiCallLogTextDto();
                 blocks.Add(new DisplayBlock(
                     "raw-request",
-                    "原始 Request（JSON，已排版；不含 HTTP 標頭與金鑰）",
+                    "原始送出資料（JSON，已排版；不含連線標頭與金鑰）",
                     "送出",
                     StatusTone.Accent,
                     "raw",
@@ -196,7 +196,7 @@ namespace MyProject.Web.Client.Views.Analytics
             {
                 blocks.Add(new DisplayBlock(
                     "raw-response",
-                    "原始 Response（JSON，已排版）",
+                    "原始回覆資料（JSON，已排版）",
                     "取得",
                     StatusTone.Positive,
                     "raw",
@@ -227,9 +227,9 @@ namespace MyProject.Web.Client.Views.Analytics
                 return cached;
             }
 
-            // 渲染結果異常龐大（超過顯示上限）就不注入，退回說明文字（仍經同一條安全管線）。
+            // 渲染結果異常龐大（超過顯示上限）就不注入，只顯示這句說明（仍經同一條安全管線）。
             var html = AiMarkdownRenderer.ToSafeHtmlWithinLimit(DisplayText(block))
-                ?? AiMarkdownRenderer.ToSafeHtml("（內容過大，已改以純文字顯示；請切回「純文字」或用「複製」取得原文。）");
+                ?? AiMarkdownRenderer.ToSafeHtml("（內容過大，無法以 Markdown 顯示；請把「Markdown／純文字」開關切到「純文字」，或用「複製」取得原文。）");
 
             htmlCache[block.Key] = html;
             return html;
@@ -266,7 +266,7 @@ namespace MyProject.Web.Client.Views.Analytics
             catch (Exception ex)
             {
                 logger.LogError(ex, "Failed to copy AI call log block.");
-                ViewNotification.UnexpectedError(notificationService, $"複製失敗：{ex.GetType().Name}。", ex);
+                ViewNotification.UnexpectedError(notificationService, $"複製失敗，請稍後再試或聯絡系統管理員。", ex);
             }
         }
 
@@ -301,7 +301,7 @@ namespace MyProject.Web.Client.Views.Analytics
             catch (Exception ex)
             {
                 logger.LogError(ex, "AI call log download failed. CallLogId={CallLogId}", currentItem.Id);
-                ViewNotification.UnexpectedError(notificationService, $"下載失敗：{ex.GetType().Name}。", ex);
+                ViewNotification.UnexpectedError(notificationService, $"下載失敗，請稍後再試或聯絡系統管理員。", ex);
             }
             finally
             {
@@ -335,7 +335,7 @@ namespace MyProject.Web.Client.Views.Analytics
             catch (Exception ex)
             {
                 logger.LogError(ex, "AI call log PDF export failed.");
-                ViewNotification.UnexpectedError(notificationService, $"PDF 匯出失敗：{ex.GetType().Name}。", ex);
+                ViewNotification.UnexpectedError(notificationService, $"PDF 匯出失敗，請稍後再試或聯絡系統管理員。", ex);
             }
             finally
             {

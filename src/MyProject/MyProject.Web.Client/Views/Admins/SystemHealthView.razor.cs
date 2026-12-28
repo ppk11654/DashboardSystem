@@ -19,6 +19,9 @@ namespace MyProject.Web.Client.Views.Admins
     public partial class SystemHealthView
     {
         private SystemHealthReportDto? report;
+
+        /// <summary>報告讀不到（0.10.60 起讀取中顯示骨架，讀不到時改顯示文字）。</summary>
+        private bool loadFailed;
         private string? roleMessage;
         private bool isAccessChecked;
         private string? testEmailTo;
@@ -66,8 +69,9 @@ namespace MyProject.Web.Client.Views.Admins
             var result = await Api.ReportAsync();
             if (!result.Success || result.Data is not { } data)
             {
-                // 讀不到報告時畫面停在「正在讀取…」與 Server 版頁面丟例外時不同；用通知告訴使用者原因。
+                // 讀不到報告：通知告訴使用者原因，畫面改顯示「讀取失敗」（0.10.60 起，之前停在「正在讀取…」）。
                 ViewNotification.Error(NotificationService, $"讀取系統健康狀態失敗：{result.UserMessage()}");
+                loadFailed = true;
                 return;
             }
 
@@ -161,5 +165,17 @@ namespace MyProject.Web.Client.Views.Admins
                 _ => "異常"
             };
         }
+
+        private static string FormatBytesOrDash(long? bytes) => bytes is { } value ? SizeFormatHelper.FormatBytes(value) : "－";
+
+        private static string FormatRate(double bytesPerSecond) => $"{SizeFormatHelper.FormatBytes((long)Math.Round(bytesPerSecond))}/s";
+
+        /// <summary>網卡連線速度（bit/s）；讀不到（0 以下）顯示「－」。</summary>
+        private static string FormatLinkSpeed(long bitsPerSecond) => bitsPerSecond switch
+        {
+            <= 0 => "－",
+            >= 1_000_000_000 => $"{bitsPerSecond / 1_000_000_000d:0.#} Gbps",
+            _ => $"{bitsPerSecond / 1_000_000d:0.#} Mbps",
+        };
     }
 }

@@ -1,10 +1,10 @@
 ﻿# VS Code 開發環境與新專案上手指南
 
-- 文件版本：3.21
+- 文件版本：3.28
 - 文件狀態：已實作
-- 現行系統版本：0.10.48
+- 現行系統版本：0.10.79
 - 首次實作版本：0.9.1
-- 最後核對日期：2026/11/27
+- 最後核對日期：2026/12/19
 
 > 本文是「拿到這個腳手架之後怎麼開始」的單一入口，涵蓋 **VS Code 環境啟動 → 機密設定檔（User Secrets）→ 品牌客製化 → 複製成新專案並更名 → 驗證**全程。
 >
@@ -88,8 +88,8 @@ git clone <repo-url> NET10-Blazor-Starter
 cd NET10-Blazor-Starter
 
 # 方案檔位於 src/MyProject/，格式為新版 .slnx（本 repo 沒有 .sln）
-dotnet restore src/MyProject/DashboardSystem.slnx
-dotnet build   src/MyProject/DashboardSystem.slnx -v:minimal
+dotnet restore src/MyProject/MyProject.slnx
+dotnet build   src/MyProject/MyProject.slnx -v:minimal
 
 # 第一次執行（會自動建立外部目錄、套用 Migration、Seed 預設角色與帳號）
 dotnet run --project src/MyProject/MyProject.Web/MyProject.Web.csproj --launch-profile https
@@ -110,8 +110,10 @@ dotnet run --project src/MyProject/MyProject.Web/MyProject.Web.csproj --launch-p
 | `C:\Data\Logs\MyProject.Web\` | NLog 日誌 | `NLog:BasePath` + 組件命名空間 |
 
 > 預設不放 `C:\temp`（0.10.48 起）：暫存區常被系統或人工清理，資料庫、金鑰、備份會被誤刪。
+>
+> 0.10.59 起 `appsettings.json` 只有資料根目錄 `DataRootPath` 寫完整路徑（`C:\Data\MyProject`），其他 12 個寫相對於它的路徑（`DB`、`Download`、`Keys`、`Backup`…），啟動時換算成上表的完整路徑；要換位置通常只改 `DataRootPath`。
 
-`ExternalFileSystem` 的十二個目錄（0.9.99 起含 `BackupPath`、0.9.131 起含 `AuditContentPath`、0.9.143 起含 `AiAgentConversationPath`、0.9.175 起含 `AuditKeyPath`）若不存在，`Program.cs` 的「系統使用的目錄準備」區段會在啟動時自動建立。
+`ExternalFileSystem` 的十三個目錄（0.10.58 起含資料根目錄 `DataRootPath`、0.9.99 起含 `BackupPath`、0.9.131 起含 `AuditContentPath`、0.9.143 起含 `AiAgentConversationPath`、0.9.175 起含 `AuditKeyPath`）若不存在，`Program.cs` 的「系統使用的目錄準備」區段會在啟動時自動建立。
 
 ### 3.2 建置注意事項
 
@@ -131,8 +133,8 @@ dotnet run --project src/MyProject/MyProject.Web/MyProject.Web.csproj --launch-p
 
 | 檔案 | 作用 |
 |------|------|
-| `launch.json` | F5 偵錯設定。使用 **`https` profile**、自動開啟瀏覽器、`ASPNETCORE_ENVIRONMENT=Development` |
-| `tasks.json` | 提交前要跑的 `quality-gate`（品質關卡），以及單項任務 `build` / `format-check` / `test` / `docs-encoding` / `restore`（本專案沒有 CI，見 [§9](#9-更名後驗證清單)） |
+| `launch.json` | F5 偵錯設定。啟動 `src/MyProject/MyProject.Web/bin/Debug/net11.0/MyProject.Web.dll`（升級目標框架時這個路徑要跟著改），使用 **`https` profile**、自動開啟瀏覽器、`ASPNETCORE_ENVIRONMENT=Development` |
+| `tasks.json` | 每個請求做完時跑一次的 `quality-gate`（品質關卡），以及單項任務 `build` / `format-check` / `test` / `docs-encoding` / `restore`（本專案沒有 CI，見 [§9](#9-更名後驗證清單)） |
 | `settings.json` | Markdown 預設存成 **UTF-8 含 BOM**（對應本專案不變量）、隱藏 `bin`/`obj`、指定預設方案檔 |
 | `extensions.json` | 建議安裝的擴充套件清單 |
 
@@ -147,10 +149,13 @@ dotnet run --project src/MyProject/MyProject.Web/MyProject.Web.csproj --launch-p
 
 ### 4.4 建議用 `https` profile
 
-`Program.cs` 的中介軟體管線**無條件**呼叫 `app.UseHttpsRedirection()`：
+自動轉 https 與 HSTS 由 `appsettings.json` 的 `Security:RedirectToHttps` 控制（0.10.78 起，預設 `false`；以前 `Program.cs` 無條件呼叫）：
 
 ```csharp
-app.UseHttpsRedirection();
+if (redirectToHttps)
+{
+    app.UseHttpsRedirection();
+}
 ```
 
 `launchSettings.json` 的兩個 profile：
@@ -160,7 +165,7 @@ app.UseHttpsRedirection();
 | `http` | `http://localhost:5109` |
 | `https` | `https://localhost:7144;http://localhost:5109` |
 
-只跑 `http` profile 時，`UseHttpsRedirection` 找不到 HTTPS 埠，**不會重導**：網站仍以 http 正常運作，日誌會記一筆 `Failed to determine the https port for redirect.` 警告（0.9.87 實測）。
+預設不轉址：`http` 與 `https` profile 開的網址各自都能用。把 `RedirectToHttps` 改成 `true` 後，只跑 `http` profile 時 `UseHttpsRedirection` 找不到 HTTPS 埠，**仍不會重導**，日誌會記一筆 `Failed to determine the https port for redirect.` 警告（0.9.87 實測）。
 仍**建議使用 `https` profile**（`.vscode/launch.json` 已預設如此）：它比較接近正式環境，Google 登入的 redirect URI 也通常以 https 註冊。
 
 ---
@@ -260,6 +265,9 @@ code "$dir\secrets.json"
   "EmailSettings": {
     "UserName": "",
     "Password": ""
+  },
+  "AiSettings": {
+    "ApiKey": ""
   }
 }
 ```
@@ -277,6 +285,7 @@ code "$dir\secrets.json"
 | `GoogleOAuthSettings:ClientSecret` | `""` | 同上 | 同上。**這是真正的密鑰，絕不可進版控** |
 | `CacheSettings:RedisConnection` | `""` | `CacheSettings:Provider` 改成 `Redis` 時必要 | 連線字串通常含密碼；Production 下留空會被 `StartupSafetyValidator` 的 Redis 檢查擋下 |
 | `EmailSettings:UserName` / `EmailSettings:Password` | `""` | `EmailSettings:Provider` 改成 `Smtp` 且 SMTP 需要登入時必要 | 登入失敗、信寄不出去（健康監控「寄信服務」紅燈）。**密碼絕不可進版控**。開發機預設是 `Provider=None`（與出貨值相同）；本機要測忘記密碼，用 User Secrets 設 `Provider=Pickup`，信寫成 `.eml` 檔，不需要任何帳密；要測真的 SMTP，才用 User Secrets 設 `Provider=Smtp` 與這兩個鍵 |
+| `AiSettings:ApiKey` | `""` | 要用 AI 功能時必要 | 留空＝AI 功能關閉（沒有另外的開關）；填了金鑰卻沒填 `Model`（Azure 另需 `Endpoint`）時任何環境都不會啟動。**金鑰絕不可進版控** |
 
 > ⚠️ `BootstrapSettings:SupportPassword`（預設管理者密碼）**不建議**放進 User Secrets —— 它的行為與一般機密不同，改動會反向覆寫資料庫。詳見 [§6.4](#64-預設管理者帳號)。
 
@@ -374,7 +383,7 @@ Remove-Item "C:\Data\MyProject\DB\BackendDB.db*" -Force
 | 要改的東西 | 檔案 / 設定鍵 | 使用者會在哪看到 |
 |------|------|------|
 | 網頁圖示 | `MyProject.Web.Client/wwwroot/favicon.png` | 瀏覽器分頁與書籤（`MyProject.Web.Client/wwwroot/index.html:19`；0.10.9 以前是 `MyProject.Web/wwwroot`＋`Components/App.razor`） |
-| 產品代表圖片 | `MyProject.Web.Client/wwwroot/images/brand-logo.png` | 啟動頁（`SplashView.razor:5-7`）、登入頁品牌面板（`AuthShell.razor:20`，0.9.60 起登入／忘記密碼／重設密碼三頁共用；0.10.8 起兩者都在 `MyProject.Web.Client/Views`，0.10.10 起圖檔也搬到 `MyProject.Web.Client/wwwroot/images`）、**登入後首頁**（`HomeWelcomeView.razor`，0.9.9 起）|
+| 產品代表圖片 | `MyProject.Web.Client/wwwroot/images/brand-logo.png` | 啟動頁（`SplashView.razor:6-10`）、登入頁品牌面板（`AuthShell.razor:20`，0.9.60 起登入／忘記密碼／重設密碼三頁共用；0.10.8 起兩者都在 `MyProject.Web.Client/Views`，0.10.10 起圖檔也搬到 `MyProject.Web.Client/wwwroot/images`）、**登入後首頁**（`HomeWelcomeView.razor`，0.9.9 起）|
 | 產品名稱 | `SystemSettings:SystemInformation:SystemName` | 啟動頁大標、登入頁大標、**登入後首頁大標**、**側邊欄品牌文字**（0.9.13 起）、「關於」對話窗 |
 | PWA 的 App 名稱與圖示（0.10.11 起） | `MyProject.Web.Client/wwwroot/manifest.webmanifest`、`images/icon-192.png`、`images/icon-512.png` | 安裝成桌面或手機主畫面 App 時的名稱、圖示、標題列顏色（見 7.3.1） |
 | 產品簡短說明 | `SystemSettings:SystemInformation:SystemDescription` | 啟動頁副說明、登入頁副說明、**登入後首頁副說明**、「關於」對話窗 |
@@ -489,10 +498,9 @@ done
 | `MyProject.Web.Client/Views/Auths/Login.razor:9`（0.10.8 起在 Client） | `使用者登入` / `請輸入您的帳號資訊以存取系統。`（`AuthShell` 的 `Title`／`Subtitle`）|
 | `MyProject.Web.Client/Views/Auths/Login.razor:57` | `企業級安全登入`（寄信啟用時此處改為「忘記密碼？」連結）|
 | `MyProject.Web.Client/Views/Auths/ForgotPassword.razor`、`ResetPassword.razor` | 兩頁的標題、副標題與提示文字（0.9.60 起）|
-| `MyProject.Web.Client/Views/Commons/SplashView.razor:11`（0.10.8 起在 Client） | `Welcome` |
-| `MyProject.Web.Client/Views/Commons/HomeWelcomeView.razor`（0.10.6 起在 Client）| `Welcome`（Hero 標籤）／`快速入口`／`儀表板`（0.9.106 起）／`系統版本`／`執行環境` |
+| `MyProject.Web.Client/Views/Commons/HomeWelcomeView.razor`（0.10.6 起在 Client）| `快速入口`／`儀表板`（0.9.106 起）／`系統版本`（0.10.73 起沒有 `Welcome` 與執行環境，可用性報告 S3） |
 | `MyProject.Web/Dashboard/DashboardWidgets.cs` 的 `DashboardQuickLinks.All`（0.10.6 起由伺服器依權限過濾後送給 WASM 首頁；之前是 `HomeWelcomeView.razor.cs` 的 `AllQuickLinks`）| 登入後首頁快速入口的標題與圖示：`專案項目`／`分類清單`／`團隊清單`（依權限顯示；原本的六張能力卡片已移除）。⚠️ 改成自家系統的入口時，**圖示名稱必須是 classic Material Icons**，用 Material Symbols 專有名稱會渲染失敗（可能是破圖方塊，也可能被拆成數個子字的圖示並撐破容器），改完請實際開 `/App` 確認 |
-| `MyProject.Web.Client/Views/Commons/SplashView.razor:19` | `系統載入中，正在為你準備工作環境...` |
+| `MyProject.Web.Client/Views/Commons/SplashView.razor:20` | `系統載入中，正在為你準備工作環境...` |
 | `MyProject.Web.Client/Layout/ClientNavMenu.razor`（0.10.9 起 Server 版 `NavMenu` 已刪除） | `管理後台功能清單`（品牌文字下方副標）/ `功能選單`（選單區塊標題） |
 | `MyProject.Web.Client/Layout/ClientMainLayout.razor.cs` 的 `DefaultPageTitle` | `系統首頁`（頂列標題的 fallback，**不是**瀏覽器分頁標題） |
 | `MyProject.Web.Client/Commons/ViewNotification.cs` 的 `SystemTitle`（0.10.2 起放在 Client 專案） | `系統訊息`（全站通知的標題） |
@@ -549,7 +557,7 @@ pwsh ./scripts/New-StarterProject.ps1 `
   有未提交修改或未追蹤檔、不在 origin 的預設分支、落後 origin 任一項就列出並中止（確定要照現狀複製時加 `-AllowUnsyncedSource`）；
   不是 git repo、沒有 origin 或 fetch 失敗只警告。被 `.gitignore` 忽略、卻不在下方排除清單裡的檔案也會列出警告（不中止）
 - 複製整個 repo 到目標路徑，跳過 `.git` / `bin` / `obj` / `.vs` / `.playwright-cli` / `output`，以及開發機上的本機產物 `artifacts` / `.gstack` / `PublishProfiles`、`*.user` / `*.suo`、`.claude\settings.local.json`（0.9.87 起）；複製完會刪掉因此變空的資料夾（例如已移除的 `SqlServerMigrations` 殘骸）
-- 把文字檔（`.cs .csproj .slnx .json .md .razor .css .js .mjs .html .ps1 .yml .yaml .config .xml .tmpl .gitignore .props .webmanifest`；`.tmpl` 0.9.136 起、`.gitignore`／`.props` 0.9.137 起、`.mjs`／`.webmanifest` 0.10.24 起）內的 `MyProject` 全部換成新代號；系統名稱與簡介換成 `-SystemName`／`-SystemDescription`（0.10.24 起；來源的名稱從來源 `appsettings.json` 讀，只換 §7.4 的四處與操作說明的信件主旨範例，不做全檔取代）；全小寫的 `myproject`（例如 Gmail 指南的範例信箱）換成新代號的小寫（0.9.87 起）。**逐檔保留原本的 BOM 狀態**（`docs/*.md` 的 BOM 不會被抹掉）
+- 把文字檔（`.cs .csproj .slnx .json .md .razor .css .js .mjs .html .ps1 .yml .yaml .config .xml .tmpl .gitignore .props .webmanifest`；`.tmpl` 0.9.136 起、`.gitignore`／`.props` 0.9.137 起、`.mjs`／`.webmanifest` 0.10.24 起；另有覆蓋率設定 `.runsettings`，0.10.34 起）內的 `MyProject` 全部換成新代號；系統名稱與簡介換成 `-SystemName`／`-SystemDescription`（0.10.24 起；來源的名稱從來源 `appsettings.json` 讀，只換 §7.4 的四處與操作說明的信件主旨範例，不做全檔取代）；全小寫的 `myproject`（例如 Gmail 指南的範例信箱）換成新代號的小寫（0.9.87 起）。**逐檔保留原本的 BOM 狀態**（`docs/*.md` 的 BOM 不會被抹掉）
 - 由深到淺改資料夾名，再改檔名
 - **產生一組新的 `UserSecretsId`** 寫入 Web 專案 csproj，並印在畫面上；文件裡引用到舊 Id 的路徑範例（本文 §5.2、§5.4）也會一併換成新值
 - **產生一組新的開發連接埠**寫入 `Properties/launchSettings.json`（http 從 5000–5300、https 從 7000–7300 隨機挑本機可用的埠，同一台機器開多個衍生專案不會搶埠）。舊埠是從來源的 `launchSettings.json` 讀出來的（0.9.87 起），所以從衍生專案再衍生一次，埠也會換新；文件裡的 `localhost:<埠>` 網址（本文 §4、§7.7、§9，以及 Google OAuth 文件的 redirect URI）一併換成新埠。腳本結尾會印出新網址與要到 Google 註冊的 redirect URI
@@ -565,10 +573,10 @@ pwsh ./scripts/New-StarterProject.ps1 `
 
 | 項目 | 說明 |
 |------|------|
-| 品牌圖檔 | `MyProject.Web.Client/wwwroot/images/brand-logo.png`、`MyProject.Web.Client/wwwroot/favicon.png`、PWA 圖示 `images/icon-192.png`／`icon-512.png`（0.10.11 起）是二進位檔，腳本不會動；`manifest.webmanifest` 的名稱也不會改 —— 規格與作法見 [§7 品牌客製化](#7-品牌客製化圖示圖片產品名稱與說明) |
-| 產品名稱與說明 | `appsettings.json` 的 `SystemSettings:SystemInformation`（`SystemName` / `SystemDescription`）—— 見 [§7.4](#74-更換產品名稱與簡短說明)。`SystemVersion` 腳本已重設為 `1.0.0`，不必再改 |
+| 品牌圖檔 | `MyProject.Web.Client/wwwroot/images/brand-logo.png`、`MyProject.Web.Client/wwwroot/favicon.png`、PWA 圖示 `images/icon-192.png`／`icon-512.png`（0.10.11 起）是二進位檔，腳本不會動 —— 規格與作法見 [§7 品牌客製化](#7-品牌客製化圖示圖片產品名稱與說明) |
+| 產品名稱與說明 | 腳本已依 `-SystemName`／`-SystemDescription` 換好 §7.4 的四處（沒給 `-SystemDescription` 時沿用來源的簡介，要改見 [§7.4](#74-更換產品名稱與簡短說明)）。`SystemVersion` 腳本已重設為 `1.0.0`，不必再改 |
 | 文件內文 | `docs/**` 與 `readme.md` 裡描述舊系統的敘述句（不只是代號） |
-| 外部目錄路徑 | `ExternalFileSystem` 十二個路徑會被換成 `C:\Data\Acme.Erp\...`，確認是你要的位置 |
+| 外部目錄路徑 | `ExternalFileSystem:DataRootPath` 會被換成 `C:\Data\Acme.Erp`，確認是你要的位置；其他 12 個路徑是相對於它的 `DB`、`Keys`…（0.10.59 起），腳本不動、跟著它走 |
 | 機密 | 用新的 `UserSecretsId` 重新設定一次 User Secrets（見 [§5](#5-機密設定檔user-secrets)） |
 
 即使用了腳本，仍**強烈建議**照 [§8.3 高風險清單](#83-高風險清單) 逐條核對，再跑 [§9 驗證清單](#9-更名後驗證清單)。
@@ -587,7 +595,7 @@ pwsh ./scripts/New-StarterProject.ps1 `
 output/                                ← 產生器輸出
 src/MyProject/.vs/                     ← Visual Studio 本機狀態
 src/MyProject/**/bin/  **/obj/         ← 所有建置產物
-src/MyProject/MyProject.AccessDatas.SqlServerMigrations/   ← 殘骸目錄（只剩 bin/obj，沒有 csproj，也不在方案內）
+src/MyProject/MyProject.AccessDatas.SqlServerMigrations/   ← 舊的工作目錄才有的殘骸（只剩 bin/obj，沒有 csproj，也不在方案內）
 src/MyProject/artifacts/  .gstack/                         ← 本機發佈輸出等產物（若有）
 src/MyProject/MyProject.Web/Properties/PublishProfiles/   ← 本機發佈設定
 src/MyProject/.claude/settings.local.json                 ← 個人的 Claude Code 權限設定
@@ -622,7 +630,7 @@ Acme.Erp.Business/MyProject.Business.csproj       → Acme.Erp.Business.csproj
 Acme.Erp.Web/MyProject.Web.csproj                 → Acme.Erp.Web.csproj
 Acme.Erp.Tests/MyProject.Tests.csproj             → Acme.Erp.Tests.csproj
 Acme.Erp.Web.Client/MyProject.Web.Client.csproj   → Acme.Erp.Web.Client.csproj
-DashboardSystem.slnx                                    → Acme.Erp.slnx
+MyProject.slnx                                    → Acme.Erp.slnx
 ```
 
 > **不需要**設定 `<AssemblyName>` 或 `<RootNamespace>` —— 本 repo 全部專案都沒有明確宣告這兩個屬性，組件名稱與根命名空間都隱含取自檔名。**改了 csproj 檔名，兩者就一起改好了。**
@@ -640,7 +648,7 @@ DashboardSystem.slnx                                    → Acme.Erp.slnx
 
 按 `Alt+C` 開啟**大小寫相符**（Match Case），避免誤傷。取代前先看一次結果清單。
 
-> 這一步會處理掉大部分內容：命名空間、`using`、`_Imports.razor`（WASM 端 20 行 `@using`；主機端的 0.10.10 起隨主機頁刪除）、前端入口頁 `index.html` 的 `*.Web.Client.styles.css`（0.10.10 起腳本也取代 `.html`）、`.csproj` 的 `ProjectReference`、`.slnx` 的專案路徑、`appsettings.json`、`docs/**`、`scripts/New-CrudModule.ps1` 與 `scripts/crud-templates/*.tmpl`（合計約 90 處）、`CLAUDE.md` / `AGENTS.md` / `src/MyProject/.github/copilot-instructions.md`。
+> 這一步會處理掉大部分內容：命名空間、`using`、`_Imports.razor`（WASM 端 20 行 `@using`；主機端的 0.10.10 起隨主機頁刪除）、前端入口頁 `index.html` 的 `*.Web.Client.styles.css`（0.10.10 起腳本也取代 `.html`）、`.csproj` 的 `ProjectReference`、`.slnx` 的專案路徑、`appsettings.json`、`docs/**`、`scripts/New-CrudModule.ps1` 與 `scripts/crud-templates/**/*.tmpl`（合計約 110 處）、`CLAUDE.md` / `AGENTS.md` / `src/MyProject/.github/copilot-instructions.md`。
 >
 > 開了大小寫相符，全小寫的 `myproject`（例如 `docs/operations/Gmail寄信設定指南.md` 的範例信箱）不會被換到，記得另外搜尋一次。
 
@@ -672,7 +680,7 @@ DashboardSystem.slnx                                    → Acme.Erp.slnx
 | 鍵 | 建議值 |
 |----|--------|
 | `SystemSettings:SystemInformation:*` | 產品名稱、簡短說明與版本 —— 完整說明見 [§7.4](#74-更換產品名稱與簡短說明)；版本建議比照腳本重設為 `1.0.0 (當天日期)` |
-| `SystemSettings:ExternalFileSystem:*` | 十二個路徑，確認 `C:\Data\Acme.Erp\...` 是你要的 |
+| `SystemSettings:ExternalFileSystem:*` | `DataRootPath` 確認 `C:\Data\Acme.Erp` 是你要的；其他 12 個是相對於它的路徑（0.10.59 起），通常不用改 |
 | `JwtSettings:Issuer` / `Audience` | `Acme.Erp` / `Acme.Erp.WebApi` |
 | `JwtSettings:SigningKey` | 換成你自己的值；建議直接搬進 User Secrets |
 | `BootstrapSettings:*` | 改掉預設的 `support` / `support` |
@@ -709,7 +717,7 @@ src/Acme.Erp/Acme.Erp.Web.Client/wwwroot/favicon.png             ← 瀏覽器�
 | `Program.cs`（`AddCookie(MagicObjectHelper.ExternalCookieScheme, ...)`） | `options.Cookie.Name = ".MyProject.External"` | 外部登入（OAuth）暫存 Cookie 名稱殘留舊名；Cookie 不分連接埠，同機多系統時可能互撞（`ApiIntegrationTests.AuthCookieName_ShouldBeProjectSpecific` 會紅；0.10.8 起登入 Cookie 已移除，只剩這一個） |
 | 🔴 `Share/Helpers/MagicObjectHelper.cs` | `DataProtectionApplicationName = "MyProject"` | **改了會讓兩步驟驗證的密鑰全部解不開**（開了兩步驟驗證的人都登入不了，要管理員逐一重設），記住的裝置也要重新驗證（0.10.7 以前還會讓全站登入 Cookie 失效）。這是 Data Protection 金鑰環的用途判別子。⚠️ 與上面那些不同，這一條**建議不要跟著改** |
 | `Configuration/CacheSettings.cs:9` | `InstanceName { get; set; } = "MyProject:"` | Redis 鍵前綴的程式預設值。共用 Redis 時會與其他系統鍵值衝突 |
-| `Controllers/LogsController.cs`（0.10.5 起；之前在 `Components/Views/Analytics/LogViewerView.razor.cs`） | 下載檔名 `MyProject.Web-logs-{時間}.log` | 使用者下載的日誌檔名殘留舊名 |
+| `Export/TabularExport.cs`（0.10.44 起；之前寫在各 Controller） | 下載檔名前綴 `FileNamePrefix = "MyProject.Web-"`（例如日誌 `MyProject.Web-logs-{時間}.log`、稽核 `MyProject.Web-audit-{時間}.csv`） | 使用者下載的檔名殘留舊名 |
 | `AccessDatas/Migrations/*.Designer.cs`、`BackendDBContextModelSnapshot.cs` | 數百處 `modelBuilder.Entity("MyProject.AccessDatas.Models.X", ...)` 字串常值 | Model snapshot 與實際模型不符，EF Core 會誤判「有尚未產生的 Migration」 |
 | `MyProject.Web.Client/wwwroot/images/brand-logo.png`、`MyProject.Web.Client/wwwroot/favicon.png` | 二進位圖檔，全域文字取代**完全不會處理** | 新系統掛著舊產品的圖示與品牌圖片。作法見 [§7 品牌客製化](#7-品牌客製化圖示圖片產品名稱與說明) |
 | `MyProject.Tests/*.cs` | 數十支測試以字串或路徑比對專案名，例如 `LoggingConventionTests`、`ButtonIconConventionTests`、`MenuPermissionConsistencyTests`、`LogQueryServiceTests`、`SystemHealthTests`、`ApiIntegrationTests`、`PageHelpCatalogTests`、`StartupSafetyConventionTests` | 測試失敗。**這其實是好事** —— 它們是漏改的偵測網，所以 [§9](#9-更名後驗證清單) 一定要跑 `dotnet test` |
@@ -736,7 +744,7 @@ src/Acme.Erp/Acme.Erp.Web.Client/wwwroot/favicon.png             ← 瀏覽器�
 跑一次品質關卡。本專案**沒有 CI**（`.github/workflows/dotnet-ci.yml` 已於 2026-09-20 移除），所以每次提交前都要自己跑；要自行建立 CI 可參考 [CI-CD 與品質檢查](../operations/CI-CD與品質檢查.md)：
 
 ```powershell
-# restore → Release 建置（任何警告都會失敗）→ format → 測試（守門測試會抓出漏改的專案名）→ 文件編碼 → CRUD 產生器錨點 → 弱點掃描
+# restore → Release 建置（任何警告都會失敗）→ format → 測試（守門測試會抓出漏改的專案名；同時蒐集覆蓋率）→ 覆蓋率門檻 → 文件編碼 → CRUD 產生器錨點 → 弱點掃描
 pwsh ./scripts/Invoke-QualityGate.ps1
 ```
 
@@ -760,7 +768,7 @@ pwsh ./scripts/Invoke-QualityGate.ps1
 
 | 症狀 | 原因 | 解法 |
 |------|------|------|
-| 日誌出現 `Failed to determine the https port for redirect.` | 用了 `http` profile，`UseHttpsRedirection` 找不到 HTTPS 埠（不影響使用，不會重導） | 改用 `https` profile（`.vscode/launch.json` 已預設），或忽略這筆警告 |
+| 日誌出現 `Failed to determine the https port for redirect.` | 開了 `Security:RedirectToHttps` 又用 `http` profile，`UseHttpsRedirection` 找不到 HTTPS 埠（不影響使用，不會重導） | 改用 `https` profile（`.vscode/launch.json` 已預設），或忽略這筆警告 |
 | 瀏覽器顯示憑證不受信任 | 尚未信任本機開發憑證 | `dotnet dev-certs https --trust` |
 | `Address already in use` / 埠被占用 | `launchSettings.json` 的 `applicationUrl` 所用連接埠被其他程式占用 | 改 `launchSettings.json` 的 `applicationUrl`，或 `Get-NetTCPConnection -LocalPort <埠號>` 找出占用者 |
 | **畫面完全沒有樣式** | `*.Web.Client/wwwroot/index.html` 的 `MyProject.Web.Client.styles.css` 沒跟著改名（0.10.9 以前是 `App.razor:13` 的 `MyProject.Web.styles.css`） | 改成 `<新代號>.Web.Client.styles.css` |

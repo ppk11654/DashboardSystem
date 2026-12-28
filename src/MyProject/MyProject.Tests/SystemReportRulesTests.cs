@@ -342,13 +342,52 @@ public sealed class SystemReportRulesTests
         [
             Item("Database", SystemHealthStatus.Degraded),
             Item("Security", SystemHealthStatus.Unhealthy),
-            Item("Host", SystemHealthStatus.Unhealthy),
+            Item("Disk", SystemHealthStatus.Unhealthy),
             Item("Cache", SystemHealthStatus.Healthy),
         ]));
 
         Assert.Equal(SystemReportLevels.Yellow, findings.Single(x => x.RuleId == "HLT-DATABASE").Level);
         Assert.Equal(SystemReportLevels.Yellow, findings.Single(x => x.RuleId == "HLT-SECURITY").Level);
-        Assert.DoesNotContain(findings, x => x.RuleId is "HLT-HOST" or "HLT-CACHE");
+        Assert.DoesNotContain(findings, x => x.RuleId is "HLT-DISK" or "HLT-CACHE");
+    }
+
+    /// <summary>CPU 與記憶體進巡檢（HLT-CPU／HLT-MEMORY）；磁碟空間不進，由 CAP-VOLUME 負責。</summary>
+    [Fact]
+    public void Health_CpuAndMemoryBecomeFindings_ButDiskDoesNot()
+    {
+        SystemHealthItem Item(string category, SystemHealthStatus status)
+            => new() { Name = category, Category = category, Status = status, Evidence = string.Empty };
+
+        var findings = Rules(Facts(health:
+        [
+            Item("Cpu", SystemHealthStatus.Unhealthy),
+            Item("Memory", SystemHealthStatus.Degraded),
+            Item("Disk", SystemHealthStatus.Degraded),
+        ]));
+
+        Assert.Equal(SystemReportLevels.Red, findings.Single(x => x.RuleId == "HLT-CPU").Level);
+        Assert.Equal(SystemReportLevels.Yellow, findings.Single(x => x.RuleId == "HLT-MEMORY").Level);
+        Assert.DoesNotContain(findings, x => x.RuleId == "HLT-DISK");
+    }
+
+    [Fact]
+    public void Health_HostSystemItemsBecomeFindings()
+    {
+        SystemHealthItem Item(string category, SystemHealthStatus status)
+            => new() { Name = category, Category = category, Status = status, Evidence = string.Empty };
+
+        var findings = Rules(Facts(health:
+        [
+            Item("OsEvents", SystemHealthStatus.Unhealthy),
+            Item("Restarts", SystemHealthStatus.Degraded),
+            Item("Runtime", SystemHealthStatus.Degraded),
+            Item("Certificate", SystemHealthStatus.Unhealthy),
+        ]));
+
+        Assert.Equal(SystemReportLevels.Red, findings.Single(x => x.RuleId == "HLT-OSEVENTS").Level);
+        Assert.Equal(SystemReportLevels.Yellow, findings.Single(x => x.RuleId == "HLT-RESTARTS").Level);
+        Assert.Equal(SystemReportLevels.Yellow, findings.Single(x => x.RuleId == "HLT-RUNTIME").Level);
+        Assert.Equal(SystemReportLevels.Red, findings.Single(x => x.RuleId == "HLT-CERTIFICATE").Level);
     }
 
     [Fact]

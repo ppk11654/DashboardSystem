@@ -6,28 +6,27 @@
 }
 else if (string.IsNullOrEmpty(RoleMessage) == false)
 {
-    <div class="alert alert-danger" role="alert">
-        @RoleMessage
-    </div>
+    <AccessDeniedNotice />
 }
 else
 {
     <div>
         <div class="audit-log-toolbar">
             <div class="audit-log-toolbar-left">
-                <DatePicker TValue="DateTime?" @bind-Value="startTime"
-                            ShowTime="@true" Format="yyyy-MM-dd HH:mm:ss"
+                <DatePicker TValue="DateTime?" @bind-Value="startTime" DisabledDate="@DateRangeRules.NotAfter(endTime)"
+                            ShowTime="@true" Format="@DisplayFormats.DateTimeSeconds"
                             Placeholder="@("發生時間（起）")" Style="width: 190px;" />
                 <span class="audit-log-range-separator">～</span>
-                <DatePicker TValue="DateTime?" @bind-Value="endTime"
-                            ShowTime="@true" Format="yyyy-MM-dd HH:mm:ss"
+                <DatePicker TValue="DateTime?" @bind-Value="endTime" DisabledDate="@DateRangeRules.NotBefore(startTime)"
+                            ShowTime="@true" Format="@DisplayFormats.DateTimeSeconds"
                             Placeholder="@("發生時間（迄）")" Style="width: 190px;" />
 
                 @*
                     動作清單取自資料庫的 DISTINCT，不寫死：代碼雖已集中在 AuditActions，但資料庫裡還有舊版本寫入、
                     之後改名或移除的代碼，只列常數會查不到這些舊紀錄。
                 *@
-                <Select TItem="string" TItemValue="string" @bind-Value="selectedAction" Style="width: 190px;">
+                @* 選項是非同步讀的：@key 讓選項讀到後重建這個下拉，網址帶回的條件才會顯示出來（0.10.71 起；先有值、後有選項時 AntDesign 不會補顯示）。 *@
+                <Select TItem="string" TItemValue="string" @key="(actionOptions, nameof(selectedAction))" @bind-Value="selectedAction" Style="width: 190px;">
                     <SelectOption TItemValue="string" TItem="string" Value="@("")" Label="動作：不限" />
                     @foreach (var action in actionOptions)
                     {
@@ -42,18 +41,18 @@ else
                 </Select>
 
                 @* 目標類型＋目標識別是精確比對（0.9.173 起）：查某一筆資料的歷程時，關鍵字查 12 會混到 112。 *@
-                <Select TItem="string" TItemValue="string" @bind-Value="selectedTargetType" Style="width: 170px;">
+                <Select TItem="string" TItemValue="string" @key="(targetTypeOptions, nameof(selectedTargetType))" @bind-Value="selectedTargetType" Style="width: 170px;">
                     <SelectOption TItemValue="string" TItem="string" Value="@("")" Label="目標類型：不限" />
                     @foreach (var targetType in targetTypeOptions)
                     {
                         <SelectOption TItemValue="string" TItem="string" Value="@targetType" Label="@targetType" />
                     }
                 </Select>
-                <Input class="audit-log-target-id-input" @bind-Value="targetIdFilter" Placeholder="目標識別（精確）" />
+                <Input class="audit-log-target-id-input" @bind-Value="targetIdFilter" Placeholder="目標識別（精確）" OnPressEnter="@(async _ => await OnSearchAsync())" />
 
-                <Input class="audit-log-account-input" @bind-Value="accountFilter" Placeholder="操作者帳號" />
-                <Input class="audit-log-ip-input" @bind-Value="ipFilter" Placeholder="來源 IP" />
-                <Input class="audit-log-search-input" @bind-Value="keyword" Placeholder="關鍵字（動作／目標／摘要／IP）" />
+                <Input class="audit-log-account-input" @bind-Value="accountFilter" Placeholder="操作者帳號" OnPressEnter="@(async _ => await OnSearchAsync())" />
+                <Input class="audit-log-ip-input" @bind-Value="ipFilter" Placeholder="來源 IP" OnPressEnter="@(async _ => await OnSearchAsync())" />
+                <Input class="audit-log-search-input" @bind-Value="keyword" Placeholder="關鍵字（動作／目標／摘要／IP）" OnPressEnter="@(async _ => await OnSearchAsync())" />
             </div>
             <div class="audit-log-toolbar-right">
                 <ToolbarIconButton Title="查詢" Icon="search"
@@ -67,7 +66,7 @@ else
                     圖示用 classic Material Icons 世代的名稱。Icon 打錯只會渲染成破圖方塊，
                     而且沒有任何守門測試會抓到（MenuIconTests 只管 Menu.json），改動時請目視確認。
                 *@
-                <ToolbarIconButton Title="@($"清除超過保留天數的紀錄（異動 {PurgeDays} 天、瀏覽 {BrowsingPurgeDays} 天）")" Icon="history"
+                <ToolbarIconButton Title="@($"清除超過保留天數的紀錄（異動 {PurgeDays} 天、瀏覽 {BrowsingPurgeDays} 天）")" Icon="delete_sweep"
                                    OnClick="@(async () => await OnPurgeAsync())" />
                 <ToolbarIconButton Title="清空全部紀錄" Icon="delete_forever"
                                    OnClick="@(async () => await OnClearAllAsync())" />
@@ -81,7 +80,7 @@ else
             本頁記錄「誰、何時、對什麼、做了什麼、結果如何」，涵蓋登入、使用者與角色異動、權限拒絕等事件。
             時間以<strong>伺服器本地時區</strong>顯示（資料庫存的是 UTC）。
             清除與清空動作本身也會留下一筆紀錄。
-            @* 記錄範圍的兩個開關（0.9.174 起，預設都關）：看不到換頁、搜尋紀錄或修改差異時，先從這裡知道原因。 *@
+            @* 記錄範圍的兩個開關（0.9.174 起；出廠時修改前後差異關閉、瀏覽類 0.10.49 起開啟）：看不到換頁、搜尋紀錄或修改差異時，先從這裡知道原因。 *@
             @if (ScopeNotice is { } notice)
             {
                 <br />
@@ -96,7 +95,8 @@ else
                    Class="audit-log-table"
                    RemoteDataSource="true"
                    DataSource="@auditLogAdapterModels"
-                   Loading="@isLoading"
+                   Loading="@(isLoading && hasLoaded)"
+                   EmptyTemplate="@LoadingPlaceholders.TableFirstLoad(hasLoaded)"
                    Size="TableSize.Small"
                    OnChange="OnTableChange"
                    @bind-PageIndex="_pageIndex"
@@ -109,8 +109,8 @@ else
                         本地時間與 UTC 單調同序，排序結果一致。
                     *@
                     <Column TData="DateTime" DataIndex="@nameof(AuditLogAdapterModel.OccurredAt)"
-                            Title="發生時間" Width="165" Sortable DefaultSortOrder="SortDirection.Descending">
-                        @context.OccurredAt.ToString("yyyy-MM-dd HH:mm:ss")
+                            Title="發生時間" Width="165" Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(AuditLogAdapterModel.OccurredAt), DefaultSort)">
+                        @context.OccurredAt.ToString(DisplayFormats.DateTimeSeconds)
                     </Column>
                     <Column TData="bool" Title="結果" Width="80">
                         <Tag Color="@(context.Success ? "green" : "red")">@(context.Success ? "成功" : "失敗")</Tag>
@@ -149,12 +149,12 @@ else
             @if (detailItem is not null)
             {
                 <dl class="audit-log-detail-list">
-                    <div><dt>發生時間（本地）</dt><dd>@detailItem.OccurredAt.ToString("yyyy-MM-dd HH:mm:ss")</dd></div>
+                    <div><dt>發生時間（本地）</dt><dd>@detailItem.OccurredAt.ToString(DisplayFormats.DateTimeSeconds)</dd></div>
                     @*
                         UTC 原值一併列出：跨時區協查、或要與日誌檔的時間戳對照時會用到。
                         0.10.4 起（WASM）由伺服器換算好帶來：瀏覽器的時區不一定與伺服器相同。
                     *@
-                    <div><dt>發生時間（UTC）</dt><dd>@detailUtc.ToString("yyyy-MM-dd HH:mm:ss")</dd></div>
+                    <div><dt>發生時間（UTC）</dt><dd>@detailUtc.ToString(DisplayFormats.DateTimeSeconds)</dd></div>
                     <div>
                         <dt>結果</dt>
                         <dd><Tag Color="@(detailItem.Success ? "green" : "red")">@(detailItem.Success ? "成功" : "失敗")</Tag></dd>

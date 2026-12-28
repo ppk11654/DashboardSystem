@@ -8,6 +8,30 @@
         pointer-events: none;
     }
 
+    /* 清單每一列的「更多」選單（0.10.75 起，RowMoreActions）：圖示＋文字一行；刪除這類動作紅字，與列上的危險按鈕同色。 */
+    .row-more-menu .ant-dropdown-menu {
+        border-radius: var(--app-radius-control);
+        min-width: 10rem;
+        padding: 0.25rem;
+    }
+
+    .row-more-menu .row-more-item,
+    .row-more-menu .row-more-item .ant-dropdown-menu-title-content {
+        align-items: center;
+        display: flex;
+        gap: 0.5rem;
+    }
+
+    .row-more-menu .row-more-item-danger,
+    .row-more-menu .row-more-item-danger .material-icons-outlined {
+        color: var(--app-danger);
+    }
+
+    .row-more-menu .row-more-item-danger:hover {
+        background: var(--app-danger-bg);
+        color: var(--app-danger-strong);
+    }
+
     /* ══════════════════════════════════════════════════════════════════
        AntDesign 浮層的全域樣式 —— 粉梅暖雪果凍
        規範全文見 docs/architecture/對話窗 UI 設計規範.md
@@ -15,7 +39,7 @@
        分層：
          .ant-modal .ant-modal-content   果凍基底 —— **所有**對話窗（含未來新增的）自動吃到
          .form-modal / .ant-modal-confirm / .about-modal / …   只負責尺寸與版型差異
-         .ant-notification-notice / .ant-message-notice-content   通知與消息條
+         .ant-notification-notice   錯誤與警告通知（成功、資訊、提醒是自製的 ToastHost）
 
        ⚠️ 不要退回「逐一為每個 *-modal 各寫一份果凍」的加法寫法。
           0.9.25／0.9.26 就是那樣做的，結果關於、變更密碼與三個明細窗整組被漏掉，
@@ -399,6 +423,39 @@
         padding: 14px 28px !important;
     }
 
+    /* 附件上傳進度（0.10.65 起，專案項目）：固定在對話窗內容的頂端，不必捲到附件區才看得到。
+       負的 margin／top 抵銷 .ant-modal-body 的留白（20px 28px），讓進度列貼齊標題列下緣。 */
+    .form-modal .upload-progress {
+        position: sticky;
+        top: -20px;
+        z-index: 2;
+        margin: -20px -28px 16px;
+        padding: 12px 28px;
+        background: var(--ov-tint-glass);
+        backdrop-filter: blur(8px);
+        border-bottom: 1px solid var(--ov-line);
+    }
+
+    .form-modal .upload-progress-text {
+        margin-bottom: 6px;
+        color: var(--ov-accent);
+        font-weight: 700;
+    }
+
+    .form-modal .upload-progress-track {
+        height: 6px;
+        border-radius: 999px;
+        background: var(--ov-line);
+        overflow: hidden;
+    }
+
+    .form-modal .upload-progress-fill {
+        height: 100%;
+        border-radius: inherit;
+        background: var(--ov-accent);
+        transition: width 0.2s ease;
+    }
+
     /* ── 區塊分組 ── */
     .form-modal .form-section {
         margin: 0 0 1.5rem;
@@ -570,8 +627,28 @@
         color: var(--ov-accent) !important;
     }
 
+    /* 無法復原的動作要打字確認（0.10.67 起，TypedConfirmField）：放在內文下方；
+       內文是 pre-line，這一塊改回 normal，標記裡的換行與縮排才不會變成空白行。 */
+    .ant-modal-confirm-body .typed-confirm {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-top: 14px;
+        white-space: normal;
+    }
+
+    .ant-modal-confirm-body .typed-confirm-label {
+        color: var(--ov-error);
+        font-size: 13px;
+    }
+
+    .ant-modal-confirm-body .typed-confirm-label strong {
+        color: var(--ov-text);
+        word-break: break-all;
+    }
+
     /* ══════════════════════════════════════════════════════════════════
-       右下角通知（NotificationService）與頂部消息條（MessageService）
+       右下角通知（NotificationService：錯誤與警告；頂部消息條 MessageService 已沒有畫面使用，0.10.77 起移除它的樣式）
 
        ⚠️ 圖示的語意色（成功綠／錯誤紅／警告橘／資訊藍）刻意**不動**：
           為了視覺統一把錯誤訊息染成粉紅，等於拿掉使用者最先讀到的那個訊號。
@@ -585,6 +662,13 @@
                     0 14px 34px rgba(var(--app-shadow-rgb), 0.22) !important;
     }
 
+    /* 對話窗開著時，右下角的卡片往上讓開「儲存」「取消」（0.10.63 起，使用者 2026/12/12 決定）：
+       卡片原本固定在右下角 24px，正好蓋住對話窗的頁尾按鈕（頁尾離底約 25～87px），按「取消」其實點到卡片，看起來像窗關不掉。
+       自製提示卡（ToastHost.razor.css 的 .app-toasts）用同一個高度。 */
+    body:has(.ant-modal-root.ant-modal-open) .ant-notification.ant-notification-bottomRight {
+        bottom: 104px !important;
+    }
+
     .ant-notification-notice-message {
         color: var(--app-text) !important;
     }
@@ -594,19 +678,8 @@
         white-space: pre-line;
     }
 
-    .ant-message-notice-content {
-        border: 2px solid rgba(255, 255, 255, 0.92) !important;
-        border-radius: 999px !important;
-        background: rgba(var(--app-tint-rgb), 0.96) !important;
-        color: var(--app-text) !important;
-        box-shadow: inset 0 2px 3px #fff, inset 0 -3px 7px rgba(var(--app-inner-rgb), 0.3),
-                    0 10px 26px rgba(var(--app-shadow-rgb), 0.2) !important;
-        padding: 9px 20px !important;
-    }
-
     @@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-        .ant-notification-notice,
-        .ant-message-notice-content {
+        .ant-notification-notice {
             background: rgba(var(--app-tint-glass-rgb), 0.80) !important;
             backdrop-filter: blur(14px) saturate(1.12);
             -webkit-backdrop-filter: blur(14px) saturate(1.12);
@@ -628,25 +701,10 @@
         100% { opacity: 1; transform: translateX(0) scale(1); }
     }
 
-    .ant-message-notice {
-        animation: msg-arrive 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
-    }
-
-    @@keyframes msg-arrive {
-        0% { opacity: 0; transform: translateY(-18px) scale(0.94, 1.04); }
-        58% { opacity: 1; transform: translateY(3px) scale(1.02, 0.98); }
-        100% { opacity: 1; transform: translateY(0) scale(1, 1); }
-    }
-
-    /* 離場時不要讓進場動畫再跑一次（AntD 的 MessageMoveOut 掛在同一個元素上） */
-    .ant-message-notice.ant-move-up-leave {
-        animation-name: MessageMoveOut;
-    }
 
     /* ── 小浮層的無障礙降級 ── */
     @@media (prefers-reduced-motion: reduce) {
         .ant-modal-confirm .ant-modal-content,
-        .ant-message-notice,
         .ant-notification-fade-enter.ant-notification-fade-enter-active,
         .ant-notification-fade-appear.ant-notification-fade-appear-active {
             animation: none !important;

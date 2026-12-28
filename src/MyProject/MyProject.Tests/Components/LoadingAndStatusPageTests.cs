@@ -1,6 +1,7 @@
 ﻿using System.Text.Json;
 using System.Text.RegularExpressions;
 using Bunit;
+using Bunit.TestDoubles;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -50,6 +51,43 @@ public sealed class LoadingAndStatusPageTests : ComponentTestBase
     {
         Assert.Contains("class=\"app-loading-stuck\"", IndexHtml, StringComparison.Ordinal);
         Assert.Matches(@"\.app-loading-stuck\s*\{[^}]*animation:[^;]*\d+s forwards", AppCss);
+    }
+
+    /// <summary>
+    /// 舊版執行環境或不支援的瀏覽器仍可能回報 WASM 例外處理（exnref）錯誤（0.10.61 起顯示提示）。
+    /// 0.10.78 起的建置不要求使用者關閉瀏覽器安全性；真的無法啟動時引導更新 64 位元瀏覽器或聯絡管理員，不是 30 秒後才說「請重新整理」。
+    /// 這個錯誤是未處理的 Promise 拒絕，所以 app-start.js 要另外監聽 unhandledrejection。
+    /// </summary>
+    [Fact]
+    public void LoadingCard_WhenWasmExceptionHandlingIsUnsupported_ShouldExplainHowToGetHelp()
+    {
+        var app = Regex.Match(IndexHtml, "<div id=\"app\">(?<content>[\\s\\S]*?)</div>\\s*<script", RegexOptions.None).Groups["content"].Value;
+        Assert.Matches("class=\"app-loading-jitless\"[^>]*>[^<]*64 位元[^<]*系統管理員", app);
+
+        Assert.Matches(@"\.app-loading-jitless\s*\{[^}]*display:\s*none", AppCss);
+        Assert.Matches(@"\.app-boot-jitless\s+\.app-loading-jitless\s*\{[^}]*display:\s*block", AppCss);
+        foreach (var replaced in new[] { "app-loading-text", "app-loading-hint", "app-loading-stuck" })
+        {
+            Assert.Matches($@"\.app-boot-jitless\s+\.{replaced}[^{{]*\{{[^}}]*display:\s*none", AppCss);
+        }
+
+        var script = File.ReadAllText(Path.Combine(SourceTree.ClientWebRoot, "js", "app-start.js"));
+        Assert.Contains("window.addEventListener('unhandledrejection', ", script, StringComparison.Ordinal);
+        Assert.Contains("doesn't support WASM exception handling", script, StringComparison.Ordinal);
+        Assert.Contains("exnref", script, StringComparison.Ordinal);
+        Assert.Contains("classList.add('app-boot-jitless')", script, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 0.10.78 起：Edge 的「增強您在網路上的安全性」對不常去的網站關掉 JIT（第一次開系統的電腦最常遇到），
+    /// WASM 直譯器不支援 exnref；前端必須改用 JavaScript 例外處理才開得起來，SIMD 維持啟用。實機驗證見 scripts/e2e/jitless.mjs。
+    /// </summary>
+    [Fact]
+    public void ClientProject_ShouldNotRequireWasmExceptionHandling()
+    {
+        var project = File.ReadAllText(Path.Combine(SourceTree.Client, "MyProject.Web.Client.csproj"));
+        Assert.Contains("<WasmEnableExceptionHandling>false</WasmEnableExceptionHandling>", project, StringComparison.Ordinal);
+        Assert.Contains("<WasmEnableSIMD>true</WasmEnableSIMD>", project, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -143,14 +181,14 @@ public sealed class LoadingAndStatusPageTests : ComponentTestBase
     }
 
     [Fact]
-    public void MainLayout_ShouldShowTheLoadingScreen_WhileCheckingTheSession()
+    public void MainLayout_ShouldShowTheShellSkeleton_WhileCheckingTheSession()
     {
         var markup = File.ReadAllText(Path.Combine(SourceTree.Client, "Layout", "ClientMainLayout.razor"));
 
-        // 閘門維持：登入檢查通過（isAuthenticated）前不渲染任何頁面內容，只有載入卡片（不含任何資料）。
+        // 閘門維持：登入檢查通過（isAuthenticated）前不渲染任何頁面內容。0.10.60 起顯示版面骨架（只有灰色區塊，不含任何資料；0.10.13～0.10.59 是載入卡片）。
         var lastElse = markup.LastIndexOf("else\n", StringComparison.Ordinal) is var lf and >= 0 ? lf : markup.LastIndexOf("else\r\n", StringComparison.Ordinal);
-        Assert.True(lastElse > markup.IndexOf("@if (isAuthenticated)", StringComparison.Ordinal), "ClientMainLayout 的最後一個 else 分支要顯示載入卡片。");
-        Assert.Contains("<ClientLoadingScreen", markup[lastElse..], StringComparison.Ordinal);
+        Assert.True(lastElse > markup.IndexOf("@if (isAuthenticated)", StringComparison.Ordinal), "ClientMainLayout 的最後一個 else 分支要顯示版面骨架。");
+        Assert.Contains("<ShellSkeleton", markup[lastElse..], StringComparison.Ordinal);
     }
 
     /// <summary>登入相關頁面在讀取設定（或登出、完成 Google 登入）期間也顯示載入卡片，接續下載期間的那一張（0.10.13 實機：登入頁讀設定時一閃空白）。</summary>
@@ -213,6 +251,36 @@ public sealed class LoadingAndStatusPageTests : ComponentTestBase
         Assert.NotNull(cut.Find("a.status-card-primary[href='/']"));
         Assert.DoesNotContain("Not Found", cut.Markup, StringComparison.Ordinal);
         Assert.DoesNotContain("Sorry", cut.Markup, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 可用性報告 P3（0.10.66 起）：沒有權限時說出需要什麼權限、該找誰，並給［回首頁］；
+    /// 第一行維持「你沒有權限存取此頁面」（e2e 以這句判斷）。
+    /// </summary>
+    [Theory]
+    [InlineData("分類清單", "這一頁需要「分類清單」的使用權限")]
+    [InlineData(null, "這一頁只開放給系統管理員")]
+    public void AccessDenied_ShouldSayWhatIsNeeded_AndOfferAWayHome(string? permission, string reason)
+    {
+        var cut = Render<AccessDeniedNotice>(parameters => parameters.Add(x => x.Permission, permission));
+
+        Assert.Equal("你沒有權限存取此頁面", cut.Find("h1").TextContent.Trim());
+        Assert.StartsWith(reason, cut.Find(".access-denied-reason").TextContent, StringComparison.Ordinal);
+        Assert.Contains("請聯絡系統管理員", cut.Find(".access-denied-reason").TextContent, StringComparison.Ordinal);
+        Assert.NotNull(cut.Find("a.status-card-primary[href='/']"));
+    }
+
+    /// <summary>可用性報告 P3（0.10.66 起）：頁面錯誤的提示附［重新載入］，按下去整頁重新載入。</summary>
+    [Fact]
+    public void PageErrorAlert_ShouldOfferAReload()
+    {
+        var navigation = Services.GetRequiredService<BunitNavigationManager>();
+        var cut = Render<ClientPageErrorAlert>(parameters => parameters.Add(x => x.Exception, new InvalidOperationException("boom")));
+
+        Assert.Equal("重新載入", cut.Find("button.page-error-reload").TextContent.Trim());
+        cut.Find("button.page-error-reload").Click();
+
+        Assert.True(Assert.Single(navigation.History).Options.ForceLoad);
     }
 
     /// <summary>

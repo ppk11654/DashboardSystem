@@ -8,6 +8,11 @@ else if (string.IsNullOrEmpty(RoleMessage) == false)
         @RoleMessage
     </div>
 }
+else if (!hasLoaded)
+{
+    @* 第一次讀取中：骨架（0.10.60 起）。 *@
+    @LoadingPlaceholders.Block
+}
 else
 {
     <section class="home-welcome" aria-label="系統介紹">
@@ -19,10 +24,9 @@ else
             </div>
 
             <div class="home-hero-copy">
-                <p class="home-eyebrow">Welcome</p>
                 <h1 class="home-title">@SystemName</h1>
                 <p class="home-description">@SystemDescription</p>
-                <p class="home-hero-meta">系統版本 @SystemVersion · 執行環境 @EnvironmentName</p>
+                <p class="home-hero-meta">系統版本 @SystemVersion</p>
             </div>
         </div>
 

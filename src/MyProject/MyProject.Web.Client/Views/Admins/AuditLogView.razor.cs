@@ -38,6 +38,17 @@ namespace MyProject.Web.Client.Views.Admins
         [Inject]
         public ILogger<AuditLogView> Logger { get; set; } = default!;
 
+        /// <summary>查詢條件的網址與記憶（0.10.71 起，可用性報告 S2）：回到這頁時條件、頁碼與排序還在。</summary>
+        [Inject]
+        public ListQueryNavigator ListQueryNavigator { get; set; } = default!;
+
+        /// <summary>開頁時的條件（網址 → 這次登入記住的 → 預設）；欄位的 DefaultSortOrder 也用它。</summary>
+        private ListQueryState initialQuery = new();
+        private ListQueryPage? listQuery;
+
+        /// <summary>原本的預設排序：發生時間由新到舊（與預設相同的排序不寫進網址）。</summary>
+        private static readonly ListSort DefaultSort = new(nameof(AuditLogAdapterModel.OccurredAt), SortDirection.Descending);
+
         /// <summary>「清除很久以前的紀錄」的兩個門檻（伺服器的 LogRetentionSettings，讀不到時顯示 0）。</summary>
         private int PurgeDays;
         private int BrowsingPurgeDays;
@@ -67,6 +78,9 @@ namespace MyProject.Web.Client.Views.Admins
         private string sortDirection = "None";
 
         private bool isLoading;
+
+        /// <summary>第一次讀清單結束了沒（成功或失敗都算）：還沒時表格顯示骨架列（0.10.60 起，LoadingPlaceholders）。</summary>
+        private bool hasLoaded;
         private string RoleMessage = string.Empty;
         private bool isAccessChecked;
 
@@ -100,8 +114,13 @@ namespace MyProject.Web.Client.Views.Admins
                 return;
             }
 
-            await ReloadActionOptionsAsync();
-            await ReloadAsync();
+            // 回到這頁時條件還在（0.10.71 起）：網址或這次登入記住的查詢條件、頁碼與排序。
+            listQuery = ListQueryNavigator.Open();
+            initialQuery = listQuery.Initial;
+            ApplyQuery(initialQuery);
+
+            // 0.10.60 起選項與清單平行讀（之前依序，等待時間是兩次往返）。
+            await Task.WhenAll(ReloadActionOptionsAsync(), ReloadAsync());
         }
 
         /// <summary>
@@ -139,6 +158,7 @@ namespace MyProject.Web.Client.Views.Admins
 
         private async Task ReloadAsync(bool recordSearch = false)
         {
+            listQuery?.Save(CurrentQuery());
             isLoading = true;
             StateHasChanged();
 
@@ -162,8 +182,32 @@ namespace MyProject.Web.Client.Views.Admins
             finally
             {
                 isLoading = false;
+                hasLoaded = true;
                 StateHasChanged();
             }
+        }
+
+        /// <summary>目前的條件 → 網址（0.10.71 起）。</summary>
+        private ListQueryState CurrentQuery() => new ListQueryState()
+            .SetDateTime("from", startTime).SetDateTime("to", endTime)
+            .Set("action", selectedAction).Set("result", selectedSuccess).Set("type", selectedTargetType).Set("target", targetIdFilter)
+            .Set("account", accountFilter).Set("ip", ipFilter).Set(ListQueryState.KeywordKey, keyword)
+            .SetPage(_pageIndex).SetSort(sortField, sortDirection, DefaultSort);
+
+        /// <summary>網址 → 工具列與清單狀態（0.10.71 起）。</summary>
+        private void ApplyQuery(ListQueryState query)
+        {
+            startTime = query.GetDateTime("from");
+            endTime = query.GetDateTime("to");
+            selectedAction = query.GetString("action");
+            selectedSuccess = query.GetString("result");
+            selectedTargetType = query.GetString("type");
+            targetIdFilter = query.GetString("target");
+            accountFilter = query.GetString("account");
+            ipFilter = query.GetString("ip");
+            keyword = query.Keyword;
+            _pageIndex = query.Page;
+            (sortField, sortDirection) = query.Sort;
         }
 
         /// <summary>
@@ -206,6 +250,12 @@ namespace MyProject.Web.Client.Views.Admins
 
         private async Task OnSearchAsync()
         {
+            // 日期區間顛倒就不查（0.10.67 起，DateRangeRules）。
+            if (DateRangeRules.BlockIfReversed(NotificationService, startTime, endTime))
+            {
+                return;
+            }
+
             _pageIndex = 1;
             Logger.LogDebug("Audit log search triggered.");
             // 搜尋稽核由伺服器寫（只有按「查詢」才帶 RecordSearch）。
@@ -248,12 +298,13 @@ namespace MyProject.Web.Client.Views.Admins
         private async Task OnPurgeAsync()
         {
             // 0.9.174 起兩類各用自己的保留天數：異動與安全事件 PurgeDays、瀏覽類（換頁、搜尋、查看）BrowsingPurgeDays。
-            var confirmed = await ConfirmDialog.AskDestructiveAsync(
+            var confirmed = await ConfirmDialog.AskIrreversibleAsync(
                 ModalService,
                 "清除超過保留天數的紀錄",
                 $"將刪除早於 {PurgeDays} 天前的異動與安全紀錄，以及早於 {BrowsingPurgeDays} 天前的瀏覽紀錄（換頁、搜尋、查看）。"
                     + "此動作無法復原，且本次清除會另外留下稽核紀錄。",
-                "清除");
+                "清除",
+                ConfirmDialog.ConfirmWord);
 
             if (!confirmed)
             {
@@ -269,7 +320,7 @@ namespace MyProject.Web.Client.Views.Admins
 
             if (outcome.Succeeded)
             {
-                ViewNotification.Warning(NotificationService, outcome.Message);
+                ViewNotification.Success(NotificationService, outcome.Message);
             }
             else
             {

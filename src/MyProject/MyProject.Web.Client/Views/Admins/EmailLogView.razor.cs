@@ -39,6 +39,12 @@ namespace MyProject.Web.Client.Views.Admins
             new("SystemReport", "系統巡檢報告"),
         ];
 
+        /// <summary>
+        /// 種類篩選的選項（0.10.77 起不含「測試信」）：系統健康監控的寄送測試信刻意不寫寄信紀錄（同步寄出、結果當場顯示並寫稽核），
+        /// 選了永遠查不到。<see cref="Kinds"/> 仍保留它，舊資料的種類照樣顯示中文。
+        /// </summary>
+        internal static readonly IReadOnlyList<Option> KindFilters = Kinds.Where(x => x.Value != "Test").ToList();
+
         [Inject]
         public EmailLogApi Api { get; set; } = default!;
 
@@ -51,8 +57,20 @@ namespace MyProject.Web.Client.Views.Admins
         [Inject]
         public ILogger<EmailLogView> Logger { get; set; } = default!;
 
+        /// <summary>查詢條件的網址與記憶（0.10.71 起，可用性報告 S2）：回到這頁時條件、頁碼與排序還在。</summary>
+        [Inject]
+        public ListQueryNavigator ListQueryNavigator { get; set; } = default!;
+
+        /// <summary>開頁時的條件（網址 → 這次登入記住的 → 預設）；欄位的 DefaultSortOrder 也用它。</summary>
+        private ListQueryState initialQuery = new();
+        private ListQueryPage? listQuery;
+
+
         private bool isAccessChecked;
-        private bool isLoading;
+        private bool isLoading;
+
+        /// <summary>第一次讀取結束了沒（成功或失敗都算）：還沒時表格顯示骨架列（0.10.60 起，LoadingPlaceholders）。</summary>
+        private bool hasLoaded;
         private List<EmailLogItemDto> items = [];
         private int _pageIndex = 1;
         private int _pageSize = MagicObjectHelper.PageSize;
@@ -77,12 +95,18 @@ namespace MyProject.Web.Client.Views.Admins
                 return;
             }
 
+            // 回到這頁時條件還在（0.10.71 起）：網址或這次登入記住的查詢條件、頁碼與排序。
+            listQuery = ListQueryNavigator.Open();
+            initialQuery = listQuery.Initial;
+            ApplyQuery(initialQuery);
+
             await ReloadAsync();
         }
 
         /// <summary>重新讀取；回傳是否成功（失敗時已顯示通知）。</summary>
         private async Task<bool> ReloadAsync()
         {
+            listQuery?.Save(CurrentQuery());
             isLoading = true;
             StateHasChanged();
             try
@@ -112,8 +136,26 @@ namespace MyProject.Web.Client.Views.Admins
             }
             finally
             {
-                isLoading = false;
+                isLoading = false;
+                hasLoaded = true;
             }
+        }
+
+        /// <summary>目前的條件 → 網址（0.10.71 起）。</summary>
+        private ListQueryState CurrentQuery() => new ListQueryState()
+            .SetDateTime("from", startTime).SetDateTime("to", endTime)
+            .Set("status", selectedStatus).Set("kind", selectedKind).Set(ListQueryState.KeywordKey, keyword)
+            .SetPage(_pageIndex);
+
+        /// <summary>網址 → 工具列與清單狀態（0.10.71 起）。</summary>
+        private void ApplyQuery(ListQueryState query)
+        {
+            startTime = query.GetDateTime("from");
+            endTime = query.GetDateTime("to");
+            selectedStatus = query.GetString("status");
+            selectedKind = query.GetString("kind");
+            keyword = query.Keyword;
+            _pageIndex = query.Page;
         }
 
         private async Task OnTableChange(QueryModel<EmailLogItemDto> args)
@@ -125,6 +167,12 @@ namespace MyProject.Web.Client.Views.Admins
 
         private async Task OnSearchAsync()
         {
+            // 日期區間顛倒就不查（0.10.67 起，DateRangeRules）。
+            if (DateRangeRules.BlockIfReversed(NotificationService, startTime, endTime))
+            {
+                return;
+            }
+
             _pageIndex = 1;
             Logger.LogDebug("Email logs searched. HasSearch={HasSearch}, SearchLength={SearchLength}",
                 string.IsNullOrWhiteSpace(keyword) == false, keyword.Length);
@@ -135,7 +183,7 @@ namespace MyProject.Web.Client.Views.Admins
         {
             if (await ReloadAsync())
             {
-                ViewNotification.Warning(NotificationService, "已更新最新資料");
+                ViewNotification.Success(NotificationService, "已更新最新資料");
             }
         }
 

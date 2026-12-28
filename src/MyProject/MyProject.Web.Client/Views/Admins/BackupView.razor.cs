@@ -54,10 +54,13 @@ namespace MyProject.Web.Client.Views.Admins
 
         private List<BackupFileDto> backups = [];
         private IEnumerable<BackupFileDto> selectedRows = [];
-        private bool batchDeleting;
+        private readonly BatchDeleteProgress batchDelete = new();
         private MaintenanceJobDto? job;
         private int keepCount;
-        private bool isLoading;
+        private bool isLoading;
+
+        /// <summary>第一次讀取結束了沒（成功或失敗都算）：還沒時表格顯示骨架列（0.10.60 起，LoadingPlaceholders）。</summary>
+        private bool hasLoaded;
         private string RoleMessage = string.Empty;
         private bool isAccessChecked;
 
@@ -105,12 +108,13 @@ namespace MyProject.Web.Client.Views.Admins
                 }
                 else
                 {
-                    ViewNotification.Error(NotificationService, "讀取備份清單時發生未預期的錯誤，請稍後再試或聯絡系統管理員。", result.UserMessage());
+                    ViewNotification.Error(NotificationService, "讀取備份清單失敗：" + result.UserMessage());
                 }
             }
             finally
             {
-                isLoading = false;
+                isLoading = false;
+                hasLoaded = true;
             }
 
             UpdateAutoRefresh();
@@ -145,7 +149,7 @@ namespace MyProject.Web.Client.Views.Admins
                 }
 
                 Logger.LogInformation("Backup triggered manually from the backup page.");
-                ViewNotification.Warning(NotificationService, "已開始備份。");
+                ViewNotification.Success(NotificationService, "已開始備份。");
                 await ReloadAsync();
             }
             catch (Exception ex)
@@ -192,7 +196,7 @@ namespace MyProject.Web.Client.Views.Admins
                     return;
                 }
 
-                ViewNotification.Warning(NotificationService, $"已刪除「{item.FileName}」。");
+                ViewNotification.Success(NotificationService, $"已刪除「{item.FileName}」。");
                 await ReloadAsync();
             }
             catch (Exception ex)
@@ -225,8 +229,7 @@ namespace MyProject.Web.Client.Views.Admins
                     return;
                 }
 
-                batchDeleting = true;
-                var outcome = await BatchDelete.RunAsync(selected, x => x.FileName, x => x.FileName, DeleteOneAsync, Logger);
+                var outcome = await BatchDelete.RunAsync(selected, x => x.FileName, x => x.FileName, DeleteOneAsync, Logger, batchDelete);
                 BatchDelete.Notify(NotificationService, outcome);
                 await ReloadAsync();
             }
@@ -237,7 +240,7 @@ namespace MyProject.Web.Client.Views.Admins
             }
             finally
             {
-                batchDeleting = false;
+                batchDelete.Finish();
             }
         }
 
@@ -249,13 +252,20 @@ namespace MyProject.Web.Client.Views.Admins
 
         private static string ContentText(BackupManifestDto manifest)
         {
-            var folders = string.Join("、", manifest.Folders.Select(x => $"{FolderLabel(x.SettingKey)} {x.FileCount}"));
-            var missing = manifest.MissingFileCount > 0 ? $"；{manifest.MissingFileCount} 個檔案打包時已被刪除" : string.Empty;
+            // 0.10.58 起（格式 2）有「資料根目錄」，其他資料夾都是設在根目錄外、另外打包的。
+            var hasRoot = manifest.Folders.Any(x => x.SettingKey == nameof(ExternalFileSystem.DataRootPath));
+            var folders = string.Join("、", manifest.Folders.Select(x =>
+                $"{(hasRoot && x.SettingKey != nameof(ExternalFileSystem.DataRootPath) ? "根目錄外的" : string.Empty)}{FolderLabel(x.SettingKey)} {x.FileCount}"));
+            var missing = manifest.MissingFileCount > 0 ? $"；{manifest.MissingFileCount} 個檔案或資料夾沒有打包到（打包時被刪除、被占用或沒有權限）" : string.Empty;
             return $"資料庫＋{folders}{missing}";
         }
 
         private static string FolderLabel(string settingKey) => settingKey switch
         {
+            nameof(ExternalFileSystem.DataRootPath) => "資料根目錄",
+            nameof(ExternalFileSystem.DatabasePath) => "資料庫目錄的其他檔案",
+            nameof(ExternalFileSystem.DownloadPath) => "下載暫存",
+            nameof(ExternalFileSystem.UploadPath) => "上傳暫存",
             nameof(ExternalFileSystem.ProjectFilePath) => "附件",
             nameof(ExternalFileSystem.ExceptionPath) => "例外堆疊",
             nameof(ExternalFileSystem.TokenUsagePath) => "Token 原始檔",

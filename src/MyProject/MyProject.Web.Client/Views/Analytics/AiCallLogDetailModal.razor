@@ -16,7 +16,8 @@
        OnCancel="@Close">
     @if (isLoading)
     {
-        <div class="ai-call-log-loading"><Spin Tip="讀取中…" /></div>
+        @* 讀取中：延遲顯示的骨架（0.10.60 起，之前是轉圈）。 *@
+        @LoadingPlaceholders.Block
     }
     else if (detail is not null)
     {
@@ -44,7 +45,7 @@
             </div>
 
             <dl class="ai-call-log-meta">
-                <div><dt>送出時間</dt><dd>@item.OccurredAt.ToString("yyyy-MM-dd HH:mm:ss")</dd></div>
+                <div><dt>送出時間</dt><dd>@item.OccurredAt.ToString(DisplayFormats.DateTimeSeconds)</dd></div>
                 <div><dt>作業</dt><dd>@item.Operation</dd></div>
                 <div><dt>發起者</dt><dd>@AccountText(item)</dd></div>
                 <div>
@@ -59,7 +60,7 @@
                 </div>
                 <div><dt>供應商／模型</dt><dd>@item.Provider／@ModelText</dd></div>
                 <div><dt>端點</dt><dd>@(detail.Endpoint ?? "—")</dd></div>
-                <div><dt>HTTP／結束原因</dt><dd>@(item.HttpStatus?.ToString() ?? "（沒有回應）")／@(item.FinishReason ?? "—")</dd></div>
+                <div><dt>回應狀態碼／結束原因</dt><dd>@(item.HttpStatus?.ToString() ?? "（沒有回應）")／@(item.FinishReason ?? "—")</dd></div>
                 <div><dt>耗時</dt><dd>@item.ElapsedMilliseconds.ToString("N0") ms</dd></div>
                 <div><dt>關聯說明</dt><dd>@(item.RelatedInfo ?? "—")</dd></div>
                 <div><dt>用量與費用</dt><dd>@UsageText</dd></div>
@@ -85,13 +86,13 @@
                             <li class="@(current ? "ai-call-log-thread-current" : string.Empty)">
                                 @if (current)
                                 {
-                                    <span>@sibling.OccurredAt.ToString("HH:mm:ss")　@(sibling.FinishReason ?? sibling.Operation)（目前這筆）</span>
+                                    <span>@sibling.OccurredAt.ToString(DisplayFormats.Time)　@(sibling.FinishReason ?? sibling.Operation)（目前這筆）</span>
                                 }
                                 else
                                 {
                                     <Button Type="ButtonType.Link" Size="ButtonSize.Small"
                                             OnClick="@(async () => await OpenAsync(sibling.Id))">
-                                        @sibling.OccurredAt.ToString("HH:mm:ss")　@(sibling.FinishReason ?? sibling.Operation)
+                                        @sibling.OccurredAt.ToString(DisplayFormats.Time)　@(sibling.FinishReason ?? sibling.Operation)
                                     </Button>
                                 }
                             </li>
@@ -111,13 +112,13 @@
                             <li class="@(current ? "ai-call-log-thread-current" : string.Empty)">
                                 @if (current)
                                 {
-                                    <span>@sibling.OccurredAt.ToString("HH:mm:ss")　@(sibling.RelatedInfo ?? sibling.Operation)（目前這筆）</span>
+                                    <span>@sibling.OccurredAt.ToString(DisplayFormats.Time)　@(sibling.RelatedInfo ?? sibling.Operation)（目前這筆）</span>
                                 }
                                 else
                                 {
                                     <Button Type="ButtonType.Link" Size="ButtonSize.Small"
                                             OnClick="@(async () => await OpenAsync(sibling.Id))">
-                                        @sibling.OccurredAt.ToString("HH:mm:ss")　@(sibling.RelatedInfo ?? sibling.Operation)
+                                        @sibling.OccurredAt.ToString(DisplayFormats.Time)　@(sibling.RelatedInfo ?? sibling.Operation)
                                     </Button>
                                 }
                             </li>
@@ -150,7 +151,7 @@
             {
                 @if (IsTextView && detail.Messages is null && activeView != ViewResponse)
                 {
-                    <p class="ai-call-log-empty">無法從原始請求解析出訊息，請改看「原始 Request」。</p>
+                    <p class="ai-call-log-empty">無法從原始送出資料解析出訊息，請改看「原始送出資料」。</p>
                 }
 
                 @foreach (var block in CurrentBlocks)

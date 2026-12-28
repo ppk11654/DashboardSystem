@@ -71,6 +71,17 @@ namespace MyProject.Web.Client.Views.Analytics
         [Inject]
         public ILogger<TokenUsageView> logger { get; set; } = default!;
 
+        /// <summary>查詢條件的網址與記憶（0.10.71 起，可用性報告 S2）：回到這頁時條件、頁碼與排序還在。</summary>
+        [Inject]
+        public ListQueryNavigator ListQueryNavigator { get; set; } = default!;
+
+        /// <summary>開頁時的條件（網址 → 這次登入記住的 → 預設）；欄位的 DefaultSortOrder 也用它。</summary>
+        private ListQueryState initialQuery = new();
+        private ListQueryPage? listQuery;
+
+        /// <summary>原本的預設排序：時間由新到舊（與預設相同的排序不寫進網址）。</summary>
+        private static readonly ListSort DefaultSort = new(nameof(TokenUsageLogAdapterModel.OccurredAt), SortDirection.Descending);
+
         private ITable? table;
 
         private string accountFilter = string.Empty;
@@ -87,7 +98,10 @@ namespace MyProject.Web.Client.Views.Analytics
         private string sortField = string.Empty;
         private string sortDirection = "None";
 
-        private bool isLoading;
+        private bool isLoading;
+
+        /// <summary>第一次讀取結束了沒（成功或失敗都算）：還沒時表格顯示骨架列（0.10.60 起，LoadingPlaceholders）。</summary>
+        private bool hasLoaded;
         private bool isExportingPdf;
         private string RoleMessage = string.Empty;
         private bool isAccessChecked;
@@ -96,7 +110,7 @@ namespace MyProject.Web.Client.Views.Analytics
 
         private List<TokenUsageLogAdapterModel> rows = [];
         private IEnumerable<TokenUsageLogAdapterModel> selectedRows = [];
-        private bool batchDeleting;
+        private readonly BatchDeleteProgress batchDelete = new();
         private TokenUsageSummary summary = new();
         private TokenUsageOptionsDto filterOptions = new();
 
@@ -223,8 +237,13 @@ namespace MyProject.Web.Client.Views.Analytics
                 return;
             }
 
-            await ReloadFilterOptionsAsync();
-            await ReloadAsync();
+            // 0.10.60 起選項與清單平行讀（之前依序，等待時間是兩次往返）。
+            // 回到這頁時條件還在（0.10.71 起）：網址或這次登入記住的查詢條件、頁碼與排序。
+            listQuery = ListQueryNavigator.Open();
+            initialQuery = listQuery.Initial;
+            ApplyQuery(initialQuery);
+
+            await Task.WhenAll(ReloadFilterOptionsAsync(), ReloadAsync());
         }
 
         private async Task ReloadFilterOptionsAsync()
@@ -238,6 +257,26 @@ namespace MyProject.Web.Client.Views.Analytics
             {
                 logger.LogWarning("Failed to load usage filter options. Message={Message}", result.UserMessage());
             }
+        }
+
+        /// <summary>目前的條件 → 網址（0.10.71 起）。</summary>
+        private ListQueryState CurrentQuery() => new ListQueryState()
+            .SetDateTime("from", startDate).SetDateTime("to", endDate)
+            .Set("op", selectedOperation).Set("kind", selectedCallKind).Set("model", selectedModel)
+            .Set("account", accountFilter)
+            .SetPage(_pageIndex).SetSort(sortField, sortDirection, DefaultSort);
+
+        /// <summary>網址 → 工具列與清單狀態（0.10.71 起）。</summary>
+        private void ApplyQuery(ListQueryState query)
+        {
+            startDate = query.GetDateTime("from");
+            endDate = query.GetDateTime("to");
+            selectedOperation = query.GetString("op");
+            selectedCallKind = query.GetString("kind");
+            selectedModel = query.GetString("model");
+            accountFilter = query.GetString("account");
+            _pageIndex = query.Page;
+            (sortField, sortDirection) = query.Sort;
         }
 
         /// <summary>由目前的工具列狀態組出查詢條件。清單、CSV 與 PDF 共用，避免條件與順序默默分歧（匯出只有分頁不同）。</summary>
@@ -260,6 +299,7 @@ namespace MyProject.Web.Client.Views.Analytics
 
         private async Task ReloadAsync(bool recordSearch = false)
         {
+            listQuery?.Save(CurrentQuery());
             // 換頁、排序、查詢與刪除後都會走到這裡：勾選只在目前這一頁有效（0.9.132 起）。
             selectedRows = [];
             isLoading = true;
@@ -297,7 +337,8 @@ namespace MyProject.Web.Client.Views.Analytics
             }
             finally
             {
-                isLoading = false;
+                isLoading = false;
+                hasLoaded = true;
                 StateHasChanged();
             }
         }
@@ -366,8 +407,8 @@ namespace MyProject.Web.Client.Views.Analytics
             if (includeDates)
             {
                 // 兩端都沒設時也要寫出來，否則看不出這排「含日期」而下排不含。
-                var start = startDate?.ToString("yyyy-MM-dd") ?? "不限";
-                var end = endDate?.ToString("yyyy-MM-dd") ?? "不限";
+                var start = startDate?.ToString(DisplayFormats.Date) ?? "不限";
+                var end = endDate?.ToString(DisplayFormats.Date) ?? "不限";
                 parts.Add($"日期 {start} ～ {end}");
             }
 
@@ -383,7 +424,7 @@ namespace MyProject.Web.Client.Views.Analytics
 
             if (string.IsNullOrEmpty(selectedCallKind) == false)
             {
-                parts.Add($"型別：{selectedCallKind}");
+                parts.Add($"呼叫類型：{PlainTerms.AiCallKind(selectedCallKind)}");
             }
 
             if (string.IsNullOrEmpty(selectedModel) == false)
@@ -404,7 +445,7 @@ namespace MyProject.Web.Client.Views.Analytics
             => max <= 0 ? "0%" : string.Create(CultureInfo.InvariantCulture, $"{value / max * 100:F1}%");
 
         /// <summary>每日列的日期：「11/11 (週三)」，星期幾固定中文（與 Server 版相同）。</summary>
-        private static string DailyLabel(DateTime date) => date.ToString("MM/dd (ddd)", DisplayCulture);
+        private static string DailyLabel(DateTime date) => date.ToString(DisplayFormats.MonthDay + " (ddd)", DisplayCulture);
 
         // 趨勢圖的 viewBox 與繪圖區（SVG 使用者座標）。左邊留給 Y 軸刻度、下面留給日期。
         private const int ChartWidth = 1000;
@@ -453,6 +494,12 @@ namespace MyProject.Web.Client.Views.Analytics
 
         private async Task OnSearchAsync()
         {
+            // 日期區間顛倒就不查（0.10.67 起，DateRangeRules）。
+            if (DateRangeRules.BlockIfReversed(notificationService, startDate, endDate))
+            {
+                return;
+            }
+
             _pageIndex = 1;
             logger.LogDebug("Usage search triggered.");
             // 搜尋稽核由伺服器寫（只有按「查詢」才帶 RecordSearch）。
@@ -520,7 +567,7 @@ namespace MyProject.Web.Client.Views.Analytics
             var result = await Api.DeleteAsync(item.Id);
             if (result.Success)
             {
-                ViewNotification.Warning(notificationService, "刪除成功");
+                ViewNotification.Success(notificationService, "刪除成功");
                 await ReloadAsync();
             }
             else
@@ -541,8 +588,7 @@ namespace MyProject.Web.Client.Views.Analytics
                     return;
                 }
 
-                batchDeleting = true;
-                var outcome = await BatchDelete.RunAsync(items, x => x.Id.ToString(), Describe, x => Api.DeleteAsync(x.Id), logger);
+                var outcome = await BatchDelete.RunAsync(items, x => x.Id.ToString(), Describe, x => Api.DeleteAsync(x.Id), logger, batchDelete);
                 BatchDelete.Notify(notificationService, outcome);
                 await ReloadAsync();
             }
@@ -553,7 +599,7 @@ namespace MyProject.Web.Client.Views.Analytics
             }
             finally
             {
-                batchDeleting = false;
+                batchDelete.Finish();
             }
 
             static string Describe(TokenUsageLogAdapterModel x) => $"{x.OccurredAt:yyyy-MM-dd HH:mm:ss} {x.Operation}";
@@ -641,7 +687,7 @@ namespace MyProject.Web.Client.Views.Analytics
             catch (Exception ex)
             {
                 logger.LogError(ex, "Usage PDF export failed.");
-                ViewNotification.UnexpectedError(notificationService, $"PDF 匯出失敗：{ex.GetType().Name}。", ex);
+                ViewNotification.UnexpectedError(notificationService, $"PDF 匯出失敗，請稍後再試或聯絡系統管理員。", ex);
             }
             finally
             {

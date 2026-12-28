@@ -1,6 +1,6 @@
 // 資料維護頁（分類、團隊、CRUD 產生器產生的頁面）的共用操作（0.10.2 起，WASM 遷移 M3）。
 // 選擇器依共用元件的標記：ToolbarIconButton（.toolbar-icon-button）、CrudActionButton（.crud-action-button）、
-// 表單對話窗（.form-modal）、確認窗（AntDesign confirm：.ant-modal-confirm）、右下角通知（.ant-notification-notice）。
+// 表單對話窗（.form-modal）、確認窗（AntDesign confirm：.ant-modal-confirm）、右下角通知（ERROR_NOTICE／NOTICE，0.10.62 起成功與提醒是自製提示卡 .app-toast）。
 
 /** 打開清單頁，等表格出現（有資料列或空白提示）。 */
 export async function openList(page, route) {
@@ -25,9 +25,34 @@ export async function clickToolbar(page, title) {
   await page.locator('button.toolbar-icon-button', { hasText: title }).first().click();
 }
 
-/** 某一列的操作按鈕（修改、刪除、還原、永久刪除、異動歷程）。 */
+/**
+ * 某一列的操作按鈕（修改、刪除、還原、永久刪除、異動歷程）。0.10.75 起列上沒有的（例如使用者管理的解鎖、強制登出、
+ * 重設兩步驟驗證、刪除）收在「更多」選單（RowMoreActions）：先按列上的「更多」，再按選單裡的那一項。
+ */
 export async function clickRowAction(page, rowText, title) {
-  await page.locator('.ant-table-row', { hasText: rowText }).first().locator('button.crud-action-button', { hasText: title }).click();
+  const row = page.locator('.ant-table-row', { hasText: rowText }).first();
+  const direct = row.locator('button.crud-action-button:not(.row-more-trigger)', { hasText: title }).first();
+  const more = row.locator('button.row-more-trigger');
+  // 等列上的按鈕畫出來：按鈕本身或「更多」先出現哪個就用哪個（不能立刻判斷，列可能還沒畫完）。
+  await direct.or(more).first().waitFor({ timeout: 30000 });
+  if (await direct.count()) {
+    await direct.click();
+    return;
+  }
+
+  await more.click();
+  await page.locator('.row-more-menu:visible .row-more-item', { hasText: title }).first().click();
+}
+
+/**
+ * 不可復原的動作要打字才能按「確定」（0.10.67 起，TypedConfirmField）：確認窗裡有 .typed-confirm-input 時，
+ * 填入它的 data-required（永久刪除是那一筆的名稱，清空與清理是「確認」）。沒有就不做事。
+ */
+export async function fillTypedConfirm(dialog) {
+  const input = dialog.locator('.typed-confirm-input');
+  if (await input.count()) {
+    await input.fill(await input.getAttribute('data-required'));
+  }
 }
 
 /** 確認窗按下指定的按鈕（例如「儲存」「刪除」「還原」）；等它出現。 */
@@ -36,6 +61,7 @@ export async function confirm(page, okText) {
   await dialog.waitFor({ state: 'visible', timeout: 15000 });
   // 等「按下的這一個」關掉（0.10.11 起）：接著跳出的下一個確認窗（例如未指定團隊的提醒）會變成新的 .last()，不能拿它來等。
   const clicked = await dialog.elementHandle();
+  await fillTypedConfirm(dialog);
   await dialog.locator('.ant-modal-confirm-btns button', { hasText: okText }).click();
   await clicked.waitForElementState('hidden', { timeout: 15000 }).catch(async (error) => {
     if (await clicked.evaluate((node) => node.isConnected).catch(() => false)) {
@@ -55,6 +81,7 @@ export async function confirmIfShown(page, okText, timeout = 1500) {
 
   // 等「按下的這一個」關掉（0.10.16 起，同 confirm）：接著跳出的下一個確認窗會變成新的 .last()，不能拿它來等。
   const clicked = await dialog.elementHandle();
+  await fillTypedConfirm(dialog);
   await dialog.locator('.ant-modal-confirm-btns button', { hasText: okText }).click();
   await clicked.waitForElementState('hidden', { timeout: 15000 }).catch(async (error) => {
     if (await clicked.evaluate((node) => node.isConnected).catch(() => false)) {
@@ -74,18 +101,49 @@ export async function submitForm(page) {
   await page.locator('.form-modal .ant-modal-footer button', { hasText: '儲存' }).click();
 }
 
-/** 等右下角出現含指定文字的通知，回傳通知全文；逾時丟例外。 */
+/**
+ * 右下角的卡片（0.10.62 起分兩種）：錯誤與需要處理的警告是 AntDesign 通知（不自動關閉、可複製）；
+ * 成功、資訊、提醒是自製提示卡 ToastHost（.app-toast，8 秒後消失）。新腳本一律用這幾個常數，不要再寫死選擇器。
+ */
+export const ERROR_NOTICE = '.ant-notification-notice';
+/** 任一種右下角卡片（不確定結果是成功還是失敗時用）。 */
+export const NOTICE = '.ant-notification-notice, .app-toast';
+/** 兩種卡片的關閉鈕。 */
+export const NOTICE_CLOSE = '.ant-notification-notice-close, .app-toast-close';
+
+/** 沒被 markOldToasts 標成舊的卡片。 */
+const FRESH_NOTICE = NOTICE.split(',').map((x) => `${x.trim()}:not([data-e2e-old])`).join(', ');
+
+/**
+ * 把畫面上現有的卡片標成舊的，之後 waitForToast 只認新跳出的（2026/12/13 起）。
+ * 同一句的舊卡片還沒消失時（例如上一步的「修改成功」），不標的話 waitForToast 會馬上比到它，誤認這一步已經成功。
+ */
+export async function markOldToasts(page) {
+  await page.locator(NOTICE).evaluateAll((nodes) => nodes.forEach((node) => node.setAttribute('data-e2e-old', '')));
+}
+
+/** 等右下角出現含指定文字的通知（不含 markOldToasts 標成舊的），回傳通知全文；逾時丟例外。 */
 export async function waitForToast(page, text, timeout = 15000) {
-  const toast = page.locator('.ant-notification-notice', { hasText: text }).last();
+  const toast = page.locator(FRESH_NOTICE, { hasText: text }).last();
   await toast.waitFor({ state: 'visible', timeout });
   return toast.innerText();
 }
 
-/** 關掉所有右下角通知（錯誤通知不會自動消失）。 */
+/**
+ * 關掉所有右下角通知（錯誤通知不會自動消失）。每次按「目前的第一個」關閉鈕（2026/12/13 起）：
+ * 以前先用 .all() 列出再逐一按，按掉一張後後面的位置就不存在，白等 30 秒；最後把滑鼠移開，免得停在卡片上讓倒數暫停（:hover）。
+ */
 export async function closeToasts(page) {
-  for (const close of await page.locator('.ant-notification-notice-close').all()) {
-    await close.click().catch(() => {});
+  for (let i = 0; i < 10; i++) {
+    const close = page.locator(NOTICE_CLOSE).first();
+    if (!(await close.count())) {
+      break;
+    }
+
+    await close.click({ timeout: 2000 }).catch(() => {});
   }
+
+  await page.mouse.move(0, 0);
 }
 
 /**
@@ -99,6 +157,7 @@ export async function addRecord(page, fields, { expect = '新增成功', extraCo
     await formField(page, label).fill(value);
   }
 
+  await markOldToasts(page);
   await submitForm(page);
   await confirm(page, '儲存');
   if (extraConfirm) {
@@ -116,6 +175,7 @@ export async function editRecord(page, rowText, fields, { expect = '修改成功
     await formField(page, label).fill(value);
   }
 
+  await markOldToasts(page);
   await submitForm(page);
   await confirm(page, '儲存');
   if (extraConfirm) {
@@ -123,6 +183,38 @@ export async function editRecord(page, rowText, fields, { expect = '修改成功
   }
 
   return waitForToast(page, expect);
+}
+
+/**
+ * 複製一筆（0.10.64 起）：按該列的「複製」→ 等視窗帶入範本 → 填 fields（例如改名，避免和原本那筆混在一起）→ 儲存 → 確認儲存。
+ * 回傳視窗帶入的 label 欄位原值（應為「原名稱 - 複本」）。
+ */
+export async function copyRecord(page, rowText, fields = {}, { label = '名稱', expect = '新增成功', extraConfirm } = {}) {
+  await clickRowAction(page, rowText, '複製');
+  await page.locator('.form-modal').waitFor({ state: 'visible', timeout: 15000 });
+  // 先開窗再讀（窗內是骨架）：等欄位帶入範本內容。
+  const field = formField(page, label);
+  let prefilled = '';
+  for (let i = 0; i < 150 && !prefilled; i++) {
+    prefilled = await field.inputValue().catch(() => '');
+    if (!prefilled) {
+      await page.waitForTimeout(100);
+    }
+  }
+
+  for (const [name, value] of Object.entries(fields)) {
+    await formField(page, name).fill(value);
+  }
+
+  await markOldToasts(page);
+  await submitForm(page);
+  await confirm(page, '儲存');
+  if (extraConfirm) {
+    await confirmIfShown(page, extraConfirm);
+  }
+
+  await waitForToast(page, expect);
+  return prefilled;
 }
 
 /** 關掉表單對話窗（按右上角 ✕；有未儲存變更時選「放棄變更」）。Esc 要焦點在對話窗裡才有效，所以不用它。 */
@@ -134,18 +226,21 @@ export async function closeForm(page) {
 
 export async function deleteRecord(page, rowText) {
   await clickRowAction(page, rowText, '刪除');
+  await markOldToasts(page);
   await confirm(page, '刪除');
   return waitForToast(page, '刪除');
 }
 
 export async function restoreRecord(page, rowText) {
   await clickRowAction(page, rowText, '還原');
+  await markOldToasts(page);
   await confirm(page, '還原');
   return waitForToast(page, '還原');
 }
 
 export async function purgeRecord(page, rowText) {
   await clickRowAction(page, rowText, '永久刪除');
+  await markOldToasts(page);
   await confirm(page, '永久刪除');
   return waitForToast(page, '永久刪除');
 }

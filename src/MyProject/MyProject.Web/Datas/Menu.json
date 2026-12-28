@@ -204,11 +204,5 @@
         ]
       }
     ]
-  },
-  {
-    "id": 4,
-    "name": "登出",
-    "icon": "logout",
-    "url": "/auths/logout"
   }
 ]

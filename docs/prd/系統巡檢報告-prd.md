@@ -1,10 +1,10 @@
 ﻿# 系統巡檢報告 PRD
 
-- 文件版本：1.3
+- 文件版本：1.6
 - 文件狀態：已實作（里程碑 M1～M4 已實作；候選需求見第九章）
-- 現行系統版本：0.10.42
+- 現行系統版本：0.10.76
 - 首次實作版本：0.10.39
-- 最後核對日期：2026/11/23
+- 最後核對日期：2026/12/17
 
 ## 一、目標與範圍
 
@@ -22,7 +22,7 @@
 | 新頁面 `/system-reports`「系統巡檢報告」：清單、篩選、報告內容、立即產生、舊版巡檢報告 | 自動修正問題（只列出建議與「前往處理」的頁面） |
 | 燈號由程式規則判定（紅／橙／黃／綠），AI 只寫說明、不能改燈號 | 讓 AI 判定燈號，或讓 AI 文字進入通知與 Email 內文 |
 | 每天的容量快照與成長預估（幾天後用完、建議擴充量） | 即時監控與告警（仍由各頁面與既有通知負責） |
-| 日報（M1）；PDF 與 Email 附件（M2）；週報、月報與季度清查（M3）；系統管理助理指定區間（M4） | CPU／記憶體趨勢、憑證到期等（列在候選需求） |
+| 日報（M1）；PDF 與 Email 附件（M2）；週報、月報與季度清查（M3）；系統管理助理指定區間（M4） | CPU／記憶體趨勢等（列在候選需求；當下的 CPU、記憶體與 HTTPS 憑證到期已由 `HLT-*` 規則判斷） |
 | 取代 0.9.161 的「系統管理助理巡檢」排程 | 系統管理助理在對話中「幫我巡一下系統」由 AI 自己判讀的巡檢（M1～M3 不變；M4〔0.10.42〕起改用同一套規則，見 5.7） |
 
 ### 成功標準
@@ -88,7 +88,7 @@
 
 | 區塊 | 規則代碼 | 條件 | 燈號 | 前往 |
 |---|---|---|---|---|
-| 系統健康 | `HLT-*` | 不花錢模式的健康檢查（略過 LLM API 探測與 SMTP 登入）：資料庫、檔案系統、身分驗證、快取、日誌、日誌管線、網站、API 異常 | 異常紅燈、注意黃燈 | 對應頁面 |
+| 系統健康 | `HLT-*` | 不花錢模式的健康檢查（略過 LLM API 探測與 SMTP 登入）：資料庫、檔案系統、身分驗證、快取、日誌、日誌管線、網站、API 異常；0.10.54 起加上 CPU（`HLT-CPU`，近 5 分鐘平均 ≥ 85% 黃、≥ 95% 紅）與記憶體（`HLT-MEMORY`，可用 < 15% 黃、< 5% 紅）；0.10.56 起加上作業系統事件（`HLT-OSEVENTS`，24 小時內本網站程序當掉、網站啟動失敗、硬碟錯誤紅，其他挑過的事件 7 天內黃）、網站重啟（`HLT-RESTARTS`，24 小時內有非正常結束或啟動 ≥ 4 次黃）、執行環境版本（`HLT-RUNTIME`，主機的 .NET 比建置時舊黃）、HTTPS 憑證（`HLT-CERTIFICATE`，剩 ≤ 30 天黃、≤ 7 天／過期／無效紅；報告只檢查設定的網址）。健康頁的「磁碟空間」不產生發現，由 `CAP-VOLUME` 負責 | 異常紅燈、注意黃燈 | 對應頁面 |
 | 系統健康 | `HLT-SECURITY`、`HLT-AIPRICING` | 安全設定、AI 計費表不是綠燈 | 黃燈 | `/system-health` |
 | 錯誤與例外 | `ERR-LOG` | Error 以上的日誌 ≥ 100×D 筆；≥ 1 筆 | 紅燈；黃燈 | `/logs` |
 | 錯誤與例外 | `ERR-EXC-NEW` | 區間內第一次出現的例外種類；其中有已發生 20 次以上、或來自背景作業、系統啟動 | 黃燈；紅燈 | `/system-exceptions` |
@@ -230,7 +230,7 @@
   - 接受 `yyyy-MM-dd`、`yyyy/M/d`、`yyyy.M.d`、`yyyyMMdd` 與沒有年份的 `M/d`、`M-d`、`M.d`；沒有年份時取不晚於今天的最近那一年（1 月說「12/28～1/3」會跨年；「2/29」往前找到最近的閏年）。
   - 只給一個日期＝那一天；起日晚於迄日時自動對調。
   - 不產生、把說明回給模型轉述的情況：迄日晚於今天、超過 31 天（`MaxDays`；建議整月改用本頁的月報）、起日早於日報的保留天數、看不懂的日期。
-- **產生**（`SystemReportAssistantService.GenerateAsync`）：種類 `Custom`、觸發 `Assistant`、產生者是目前的使用者；**不請 AI 寫說明**（`SystemReportRequest.SkipNarrativeNote`，狀態 `Skipped`，「AI 說明」一節寫「由系統管理助理在對話中產生，說明請見該次對話。」）、**不通知、不寄信**。沒有週報、月報的章節；保留天數用日報的天數。清單的「觸發方式」顯示「系統管理助理（帳號）」，種類篩選「指定區間」。
+- **產生**（`SystemReportAssistantService.GenerateAsync`）：種類 `Custom`、觸發 `Assistant`、產生者是目前的使用者；**不請 AI 寫說明**（`SystemReportRequest.SkipNarrativeNote`，狀態 `Skipped`，「AI 說明」一節寫「由系統管理助理在對話中產生，說明請見該次對話。」）、**不通知、不寄信**。沒有週報、月報的章節；保留天數用日報的天數。清單的「產生方式」顯示「系統管理助理（帳號）」，種類篩選「指定區間」。
 - **稽核** `SystemReport.Generate`：targetType `SystemReport`、targetId 報告編號（`N` 格式）、detail `frequency=Custom; start=yyyy-MM-dd; end=yyyy-MM-dd; via=admin-assistant`；工具外殼另照常寫 `Ai.ToolInvoked`。
 - **不經核准窗**（使用者 2026/11/20 決定的明文例外）：工具會存一份報告，但只是內部報告、不寄信、不改任何業務資料，所以 `IsMutating = false`；`AdminAssistantAgentTests.PatrolTools_OnlyInPatrolTurns_AndAreTheOnlyApprovalFreeWriters` 以明確的清單守門。
 - **在對話請求裡產生**（速查表 §6.34 第 7 點的明文例外）：對話的串流有心跳、使用者可以按停止；停止會取消產生，不會存出報告。
@@ -282,7 +282,7 @@
 |---|---|
 | 資料表 `SystemReport` | 清單、篩選、通知與清理用的中繼資料：報告編號、頻率（Daily／Weekly／Monthly／Custom）、區間、產出時間、燈號、紅橙黃數量、觸發方式、產生者帳號、排程執行紀錄、AI 說明狀態與模型、通知狀態、內容檔 |
 | 資料表 `CapacitySnapshot` | 快照日期、量測時間、種類（Volume／Folder／Database）、代碼、已用、總容量、可用、檔案數、狀態 |
-| 內容檔 | `{AiAgentConversationPath}/AdminPatrol/{yyyyMM}/{報告編號}.json`（與舊版 `.md` 同一個目錄，經 `AdminPatrolReportFileStore`）；備份只在「備份 Agent 對話」開啟時包含 |
+| 內容檔 | `{AiAgentConversationPath}/AdminPatrol/{yyyyMM}/{報告編號}.json`（與舊版 `.md` 同一個目錄，經 `AdminPatrolReportFileStore`）；0.10.58 起一律進系統備份（0.10.57 以前只在「備份 Agent 對話」開啟時包含） |
 | Migration | `20261120054158_AddSystemReportAndCapacitySnapshot`（M3 週報、月報沿用同一張表與內容檔格式，只在內容 JSON 多 `Sections`，沒有新的 migration；M4 指定區間沿用既有的頻率 `Custom` 與觸發 `Assistant`，也沒有 migration） |
 | 資料保留總覽 | 「巡檢報告」列＝系統巡檢報告＋舊版巡檢報告，前往 `/system-reports`；新增「容量快照」列（沒有檔案、不提供自訂清除，前往 `/system-reports`） |
 
@@ -302,12 +302,12 @@
 ## 七、技術決定
 
 - **燈號只由規則決定**：`SystemReportRules` 是純函式，輸入是收集到的事實與設定，輸出是發現；新增會影響系統健康的功能時加一條規則並補門檻邊界測試。AI 不能改燈號與數字。
-- **不花錢的健康檢查**：`ISystemHealthService.GetPassiveItemsAsync` 略過 LLM API 探測（會計費）與寄信伺服器登入，其餘 12 項照常；AI 與寄信的狀況改由實際的呼叫與寄信紀錄判斷。健康項目的 `Evidence` 含路徑與設定值，**不可以**複製進報告。
+- **不花錢的健康檢查**：`ISystemHealthService.GetPassiveItemsAsync` 略過 LLM API 探測（會計費）與寄信伺服器登入，其餘 18 項照常（磁碟空間不轉成發現；0.10.56 起唯一的對外連線是「HTTPS 憑證」連自己網站設定的網址）；AI 與寄信的狀況改由實際的呼叫與寄信紀錄判斷。健康項目的 `Evidence` 含路徑與設定值，**不可以**複製進報告。
 - **收集不寫稽核**：這是系統自己的巡檢，不是有人在瀏覽資料，不呼叫會寫瀏覽稽核的查詢方法（例如系統管理助理的工具）。
 - **程式提供的執行時間**：新增 `IScheduledJobCronOverride`（singleton、便宜、不丟例外、不碰資料庫），`SystemReportScheduleProvider` 把「07:30」換成「30 7 * * *」；排程器每分鐘重讀，改了從現在重新排（不追溯），管理頁顯示的時間也用它。被接手的作業不可以再用 `ScheduledJobSettings:Jobs` 覆寫。
 - **手動觸發帶參數**：`ScheduledJobOverviewService.TryTrigger` 可帶 `Arguments`（JSON），經 `ScheduledJobTriggerQueue` 傳到 `ScheduledJobContext.Arguments`；長時間的產生一律在排程器裡跑，不在 HTTP 請求裡。
 - **移除作業不讓舊設定擋啟動**：`ScheduledJobSettingsValidator.RetiredJobNames = ["AdminPatrol"]`。
-- **內容檔沿用舊目錄**：放在 Agent 對話目錄的 `AdminPatrol` 子目錄（JSON），備份規則跟著 `IncludeAiAgentConversations`，不另開設定；資料表不放 AI 說明（速查表 §6.7）。
+- **內容檔沿用舊目錄**：放在 Agent 對話目錄的 `AdminPatrol` 子目錄（JSON），備份規則跟著 Agent 對話，不另開設定（0.10.58 起 Agent 對話一律備份；之前跟著 `IncludeAiAgentConversations`）；資料表不放 AI 說明（速查表 §6.7）。
 - **AI 文字不進通知**：通知與 Email 內文只用程式產生的文字，取代 0.9.161 的 §6.7 明文例外（舊例外隨巡檢移除）。報告內容不放路徑、設定值、例外內文與帳號（只放數量），因為報告之後會以 PDF 寄出系統外。
 - **PDF 隨需產生、不存檔**（0.10.40）：內容 JSON 已是唯一來源，PDF 只是另一種呈現；不存檔就不必處理 PDF 與內容不一致、保留與清理、備份大小，舊報告升級後也能下載。代價是每次下載與寄信都要重新排版。
 - **附件放在加密的內文 JSON 裡**（0.10.40）：寄信佇列的內文本來就以 Data Protection 加密、寄出後清除；附件跟著它走就同樣受保護、同樣清除，不新增欄位與 migration，重試時寄出相同的位元組，升級前排入的舊格式照樣解得開。附件是通用能力（`EmailMessage.Attachments`），見[寄信服務 PRD](寄信服務-prd.md) §4.3。
@@ -338,7 +338,7 @@
 
 以下內容**尚未實作**，不屬於目前的驗收範圍。
 
-- **候選需求**（尚未決定是否做）：清查的簽核流程、AI 模型 Deprecated 檢查、憑證到期、CPU／記憶體趨勢、每條規則個別調整門檻、在頁面上執行 VACUUM／WAL 維護。
+- **候選需求**（尚未決定是否做）：清查的簽核流程、AI 模型 Deprecated 檢查、CPU／記憶體趨勢、每條規則個別調整門檻、在頁面上執行 VACUUM／WAL 維護。
 
 ## 十、驗收與測試
 

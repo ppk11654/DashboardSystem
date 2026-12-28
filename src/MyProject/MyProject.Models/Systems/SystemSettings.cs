@@ -24,6 +24,48 @@ public class SystemInformation
 }
 public class ExternalFileSystem
 {
+    /// <summary>
+    /// 資料根目錄（0.10.58 起）：系統備份把這個資料夾底下<b>全部</b>的目錄與檔案打包（使用者 2026/12/10 決定），
+    /// 只排除 <see cref="BackupPath"/>（備份本身）、<see cref="AuditKeyPath"/>（刻意不進備份）與資料庫原檔（改放快照）。
+    /// 其他資料目錄通常都在它底下；設在外面的也會另外打包。不可是磁碟根目錄、不可在 BackupPath 底下或網站目錄底下。
+    /// 0.10.59 起其他路徑可寫成相對於它的相對路徑（例 <c>DB</c>），見 <see cref="ResolveRelativePaths"/>。
+    /// </summary>
+    public string DataRootPath { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 把其他路徑中的相對路徑換算成 <see cref="DataRootPath"/> 底下的完整路徑（0.10.59 起，使用者 2026/12/11 決定）。
+    /// 列舉所有名稱以 Path 結尾的字串屬性，日後新增的路徑自動適用；完整路徑照用，<c>..\X</c> 照一般規則換算（可落在根目錄外）。
+    /// 根目錄不是完整路徑時不換算，留給啟動驗證報錯。
+    /// </summary>
+    public void ResolveRelativePaths()
+    {
+        foreach (var property in typeof(ExternalFileSystem).GetProperties())
+        {
+            if (property.PropertyType != typeof(string) || !property.Name.EndsWith("Path", StringComparison.Ordinal)
+                || property.Name == nameof(DataRootPath) || !property.CanWrite)
+            {
+                continue;
+            }
+
+            property.SetValue(this, Resolve(DataRootPath, (string?)property.GetValue(this)));
+        }
+    }
+
+    /// <summary>
+    /// 單一路徑的換算：<paramref name="value"/> 是相對路徑（沒有磁碟或 <c>\</c> 開頭）且 <paramref name="root"/> 是完整路徑時，
+    /// 回傳 <c>root\value</c> 的完整路徑；其他情況原樣回傳（<c>\DB</c>、<c>C:DB</c> 這類寫法交給驗證器擋）。
+    /// </summary>
+    public static string Resolve(string? root, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || Path.IsPathRooted(value)
+            || string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root))
+        {
+            return value ?? string.Empty;
+        }
+
+        return Path.GetFullPath(Path.Combine(root, value));
+    }
+
     public string DatabasePath { get; set; } = string.Empty;
     public string DownloadPath { get; set; } = string.Empty;
     public string UploadPath { get; set; } = string.Empty;
@@ -46,14 +88,14 @@ public class ExternalFileSystem
     /// AI 對話紀錄的內容檔存放目錄（0.9.72 起）：每次 AI 呼叫一個檔，內含完整請求與回應。
     /// 結構為 <c>{root}/{yyyyMM}/{CallId}.json</c>；檔案生命週期一律經由 AiCallLogFileStore 處理。
     /// ⚠️ 內容含日誌、例外堆疊與使用者帳號，只供管理員查閱；
-    /// <b>絕不可放在 DownloadPath 底下</b>（那裡以靜態檔案對外提供）。
+    /// 不要放在 DownloadPath 底下（下載暫存；設定驗證不允許各資料目錄互相重疊）。
     /// </summary>
     public string AiCallLogPath { get; set; } = string.Empty;
 
     /// <summary>
     /// Agent 對話的內容檔存放目錄（0.9.143 起）：每段對話一個檔，內含 MAF session、畫面上的對話紀錄與待核准的工具。
     /// 結構為 <c>{root}/{yyyyMM}/{ConversationId}.json</c>；檔案生命週期一律經由 AiAgentConversationFileStore 處理。
-    /// ⚠️ 內容含使用者與 AI 的對話、工具查到的業務資料；<b>絕不可放在 DownloadPath 底下</b>（那裡以靜態檔案對外提供）。
+    /// ⚠️ 內容含使用者與 AI 的對話、工具查到的業務資料；不要放在 DownloadPath 底下（下載暫存；設定驗證不允許各資料目錄互相重疊）。
     /// </summary>
     public string AiAgentConversationPath { get; set; } = string.Empty;
 
@@ -61,7 +103,7 @@ public class ExternalFileSystem
     /// 稽核紀錄的詳細內容檔存放目錄（0.9.131 起）：修改前後差異、完整查詢條件這類長內容，
     /// 結構為 <c>{root}/{yyyyMM}/{Guid}.txt</c>；檔案生命週期一律經由 AuditContentFileStore 處理。
     /// ⚠️ 內容含舊值→新值（可能有 Email、姓名）與搜尋原文，只供管理員查閱；
-    /// <b>絕不可放在 DownloadPath 底下</b>（那裡以靜態檔案對外提供）。
+    /// 不要放在 DownloadPath 底下（下載暫存；設定驗證不允許各資料目錄互相重疊）。
     /// </summary>
     public string AuditContentPath { get; set; } = string.Empty;
 
@@ -86,10 +128,11 @@ public class ExternalFileSystem
     public string DataProtectionKeyPath { get; set; } = string.Empty;
 
     /// <summary>
-    /// 系統備份 zip 的存放目錄（0.9.99 起）：資料庫快照、專案附件、例外堆疊檔、Token 原始檔、稽核內容檔與 Data Protection 金鑰環。
+    /// 系統備份 zip 的存放目錄（0.9.99 起）：資料庫快照加上整個資料根目錄（DataRootPath）與不在根目錄底下的資料目錄
+    /// （專案附件、例外堆疊檔、Token 原始檔、AI 內容檔、稽核內容檔與 Data Protection 金鑰環）；不含備份本身與稽核金鑰。
     ///
     /// ⚠️ 備份含全部資料與金鑰環，拿到的人可以解開使用者的兩步驟驗證密鑰：目錄權限只給應用程式集區身分與管理員。
-    /// 啟動驗證不允許它與其他任何資料目錄重疊（尤其不可放在 <see cref="DownloadPath"/> 底下 —— 那裡以靜態檔案對外提供），
+    /// 啟動驗證不允許它與其他任何資料目錄重疊（包括 <see cref="DownloadPath"/>；0.10.8 起它不再以靜態檔案對外提供，下載一律走一次性票證），
     /// 也不可放在網站目錄底下。
     /// </summary>
     public string BackupPath { get; set; } = string.Empty;

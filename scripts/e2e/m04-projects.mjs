@@ -12,7 +12,7 @@ import {
   apiAsPageUser, createRecorder, createScopedUser, databaseFile, execute, isWasmPage, launchBrowser, login, newContext, outDir, query, screenshot,
 } from './common.mjs';
 import {
-  clickRowAction, clickToolbar, closeForm, closeToasts, confirm, confirmSave, deleteRecord, formField, openList, purgeRecord, restoreRecord, rowTexts, submitForm, waitForToast, watchErrors,
+  clickRowAction, clickToolbar, closeForm, closeToasts, confirm, confirmSave, deleteRecord, ERROR_NOTICE, formField, openList, purgeRecord, restoreRecord, rowTexts, submitForm, waitForToast, watchErrors,
 } from './crud-ui.mjs';
 import { readerAccount, readerPassword } from './m03-views.mjs';
 import { seedProjects } from './m04-views.mjs';
@@ -143,9 +143,23 @@ try {
   const bigTitle = `E2E 大檔專案${stamp}`;
   const bigPath = join(filesDir, `大檔${stamp}.zip`);
   writeFileSync(bigPath, Buffer.alloc(200 * 1024 * 1024, stamp % 251));
+  // 0.10.65 起：存檔期間對話窗最上方顯示上傳進度。記下它出現過的每一段文字（本機上傳很快，只看得到幾次）。
+  await page.evaluate(() => {
+    window.__uploadTexts = [];
+    new MutationObserver(() => {
+      const text = document.querySelector('.upload-progress-text')?.textContent?.trim();
+      if (text && window.__uploadTexts.at(-1) !== text) {
+        window.__uploadTexts.push(text);
+      }
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
   const bigStart = Date.now();
   await addProject(page, bigTitle, [bigPath]);
   const bigSeconds = ((Date.now() - bigStart) / 1000).toFixed(1);
+  const uploadTexts = await page.evaluate(() => window.__uploadTexts);
+  recorder.add('P4p', '大檔上傳時顯示進度，傳完顯示「伺服器處理中」',
+    uploadTexts.some((x) => /^正在上傳附件 \d+%/.test(x)) && uploadTexts.includes('上傳完成，伺服器處理中…'),
+    uploadTexts.join(' → ').slice(0, 300) || '沒有出現進度');
   const bigStored = filesOf(bigTitle)[0];
   const heap = await page.evaluate(() => performance.memory?.usedJSHeapSize ?? 0);
   await clickRowAction(page, bigTitle, '修改');
@@ -164,12 +178,12 @@ try {
   await clickToolbar(page, '新增');
   await page.locator('.form-modal').waitFor();
   await page.locator('.form-modal input[type=file]').setInputFiles([hugePath]);
-  const hugeToast = await waitForToast(page, '超過 1GB 限制').then(() => true, () => false);
+  const hugeToast = await waitForToast(page, '超過每個檔案 1 GB 的大小上限').then(() => true, () => false);
   const pendingAfterHuge = await page.locator('.form-modal .list-group-item', { hasText: 'huge.bin' }).count();
   await screenshot(page, 'm04-p5-超過上限');
   await closeForm(page);
   await closeToasts(page);
-  recorder.add('P5', '超過 1 GB 的附件被擋', hugeToast && pendingAfterHuge === 0, `顯示「huge.bin 超過 1GB 限制」=${hugeToast}；待上傳清單 ${pendingAfterHuge} 筆`);
+  recorder.add('P5', '超過 1 GB 的附件被擋', hugeToast && pendingAfterHuge === 0, `顯示「huge.bin 超過每個檔案 1 GB 的大小上限。」=${hugeToast}；待上傳清單 ${pendingAfterHuge} 筆`);
 
   // P6：副檔名不在白名單：選檔當下就擋（不必整份上傳完才被伺服器拒絕），不會進待上傳清單。
   const htmlPath = makeFile(`攻擊${stamp}.html`, '<script>alert(1)</script>');
@@ -184,12 +198,12 @@ try {
 
   // P7：重名（前後空白不算不同）被擋。
   await addProject(page, ' E2E 專案甲 ', [], { expect: '專案名稱已存在' }).catch(() => null);
-  const dupToast = await page.locator('.ant-notification-notice', { hasText: '專案名稱已存在' }).count();
+  const dupToast = await page.locator(ERROR_NOTICE, { hasText: '專案名稱已存在' }).count();
   await closeForm(page);
   await closeToasts(page);
   recorder.add('P7', '專案重名被擋', dupToast > 0, dupToast > 0 ? '顯示「專案名稱已存在，無法新增。」' : '沒有擋下');
 
-  // P8：兩個分頁同時修改同一筆：後存的得到衝突訊息、附件不會存進去。
+  // P8：兩個分頁同時修改同一筆：後存的跳「別人剛改過這筆資料」（0.10.68 起），按「稍後再說」窗不關、什麼都沒存，附件不會存進去。
   const pageB = await ctx.newPage();
   await openList(pageB, '/projects');
   await clickRowAction(page, 'E2E 專案乙', '修改');
@@ -204,14 +218,19 @@ try {
   await pageB.locator('.form-modal input[type=file]').setInputFiles([makeFile(`晚到${stamp}.txt`, 'x')]);
   await submitForm(pageB);
   await confirmSave(pageB);
-  const conflictShown = await waitForToast(pageB, '已被其他人修改').then(() => true, () => false);
+  const staleDialog = pageB.locator('.ant-modal-confirm', { hasText: '別人剛改過這筆資料' });
+  const conflictShown = await staleDialog.waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false);
   await screenshot(pageB, 'm04-p8-版本衝突');
+  if (conflictShown) {
+    await confirm(pageB, '稍後再說');
+  }
+  const stillOpen = await pageB.locator('.form-modal').isVisible();
   await pageB.close();
   const second = query("SELECT Description FROM Project WHERE Title = 'E2E 專案乙'")[0].Description;
   const lateFiles = filesOf('E2E 專案乙').length;
   await closeToasts(page);
-  recorder.add('P8', '兩個分頁同時修改：後存的得到衝突訊息', conflictShown && second === `分頁 A 先存 ${stamp}` && lateFiles === 0,
-    `分頁 B 顯示衝突=${conflictShown}；資料庫描述「${second}」；晚到的附件 ${lateFiles} 個`);
+  recorder.add('P8', '兩個分頁同時修改：後存的跳「別人剛改過」、稍後再說不存', conflictShown && stillOpen && second === `分頁 A 先存 ${stamp}` && lateFiles === 0,
+    `分頁 B 跳「別人剛改過這筆資料」=${conflictShown}、按稍後再說後視窗仍開著=${stillOpen}；資料庫描述「${second}」；晚到的附件 ${lateFiles} 個`);
 
   // P9：刪除、還原、永久刪除：永久刪除後附件實體檔移除。
   const keptPaths = filesOf(title).map((x) => x.path);
@@ -288,11 +307,10 @@ try {
   await page.locator('.project-view-table .ant-table-row', { hasText: 'E2E 舊專案' }).first().waitFor({ timeout: 30000 });
   recorder.add('P13', '資料保留頁「前往」直接顯示已刪除的專案', await isWasmPage(page), `${new URL(page.url()).pathname}${new URL(page.url()).search}，看到「E2E 舊專案」`);
 
-  // P14：側邊選單換頁（0.10.8 起全部頁面都在 WASM）。
+  // P14：側邊選單換頁（0.10.8 起全部頁面都在 WASM）。0.10.75 起「專案管理」只有一頁，選單直接顯示「專案項目」。
   await page.goto('/myusers');
   await page.locator('.ant-table-wrapper').first().waitFor({ timeout: 30000 });
   const serverIsWasm = await isWasmPage(page);
-  await page.locator('.ant-menu-submenu-title:visible', { hasText: '專案管理' }).first().click();
   await page.locator('a:visible', { hasText: '專案項目' }).first().click();
   await page.waitForURL(/\/projects$/, { timeout: 30000 });
   await page.locator('.project-view-table .ant-table-row').first().waitFor({ timeout: 60000 });
@@ -341,8 +359,8 @@ try {
   const no = await noCtx.newPage();
   await login(no, { account: 'e2e-catonly', password: 'CatOnly!E2e2026' });
   await no.goto('/projects');
-  await no.locator('.alert-danger').waitFor({ timeout: 60000 });
-  const deniedText = await no.locator('.alert-danger').innerText();
+  await no.locator('.status-card:has(.access-denied-reason)').waitFor({ timeout: 60000 });
+  const deniedText = await no.locator('.status-card:has(.access-denied-reason)').innerText();
   await no.waitForTimeout(1500);
   const deniedAudit = query(`SELECT COUNT(*) AS n FROM AuditLog WHERE Action = 'Permission.Denied' AND TargetId = '/projects' AND Detail = 'via=WASM' AND OccurredAt >= ?`, startedAt)[0].n;
   await noCtx.close();

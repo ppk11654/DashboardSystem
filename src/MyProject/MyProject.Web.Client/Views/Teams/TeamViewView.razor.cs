@@ -12,6 +12,7 @@ using MyProject.Models.Systems;
 using MyProject.Share.Helpers;
 using MyProject.Web.Client.Api;
 using MyProject.Web.Client.Auth;
+using MyProject.Web.Client.Commons;
 using MyProject.Web.Components.Commons;
 
 namespace MyProject.Web.Client.Views.Teams
@@ -22,6 +23,10 @@ namespace MyProject.Web.Client.Views.Teams
     /// </summary>
     public partial class TeamViewView
     {
+        /// <summary>伺服器連不連得上（0.10.63 起）：連不上時開窗方法直接說明、不開窗。</summary>
+        [Inject]
+        public ServerReachability Reachability { get; set; } = default!;
+
         [Inject]
         public IJSRuntime JSRuntime { get; set; } = default!;
 
@@ -35,13 +40,14 @@ namespace MyProject.Web.Client.Views.Teams
         public ModalService ModalService { get; set; } = default!;
 
         [Inject]
-        public MessageService MessageService { get; set; } = default!;
-
-        [Inject]
         public NotificationService NotificationService { get; set; } = default!;
 
         [Inject]
         public ILogger<TeamViewView> Logger { get; set; } = default!;
+
+        /// <summary>清單條件的網址與記憶（0.10.71 起，可用性報告 S2）：回到清單時關鍵字、頁碼、排序與「顯示已刪除」還在。</summary>
+        [Inject]
+        public ListQueryNavigator ListQueryNavigator { get; set; } = default!;
 
         /// <summary>
         /// 匯出 Excel：與清單同一個查詢（沒有搜尋、不是「顯示已刪除」時是部門樹，匯出全部團隊）；
@@ -73,7 +79,7 @@ namespace MyProject.Web.Client.Views.Teams
 
         List<TeamAdapterModel> teamAdapterModels = new();
         IEnumerable<TeamAdapterModel> selectedRows = [];
-        bool batchDeleting;
+        readonly BatchDeleteProgress batchDelete = new();
 
         /// <summary>每個團隊的上層 Id，給「刪除選取」排出先下屬、後上層的順序（0.9.132 起）。</summary>
         Dictionary<int, int?> parentIds = new();
@@ -103,17 +109,45 @@ namespace MyProject.Web.Client.Views.Teams
         public EditContext? LocalEditContext { get; set; }
         bool isNewRecordMode;
 
+        /// <summary>新增視窗是由「複製」開的（0.10.64 起）：名稱下方顯示「成員不會複製」。</summary>
+        bool isCopyMode;
+
         /// <summary>
         /// 未儲存變更偵測。開窗時 Capture、按取消／儲存時比對，
         /// 「改了又改回原值」視為無變更，不會白問使用者一次。
         /// </summary>
         private readonly FormDirtyTracker dirtyTracker = new();
+
+        /// <summary>版本衝突合併時說出「兩邊都改過」的欄位（屬性→畫面上的欄位名稱，StaleEditFlow，0.10.68 起）。</summary>
+        private static readonly Dictionary<string, string> FieldLabels = new()
+        {
+            [nameof(TeamAdapterModel.Name)] = "名稱",
+            [nameof(TeamAdapterModel.ParentId)] = "上層團隊",
+            [nameof(TeamAdapterModel.Code)] = "代號",
+            [nameof(TeamAdapterModel.Description)] = "描述",
+            [nameof(TeamAdapterModel.IsEnabled)] = "啟用狀態",
+        };
+
+        /// <summary>存檔的回饋：儲存中轉圈、成功直接關窗、清單列淡綠標示（0.10.62 起，FormSaveFeedback）。</summary>
+        private readonly FormSaveFeedback saveFeedback = new();
+
+        /// <summary>清單上剛存的那一列淡綠色（Table 的 RowClassName）。</summary>
+        string SavedRowClass(RowData<TeamAdapterModel> row) => saveFeedback.RowClass(row.Data.Id);
         string RoleMessage = string.Empty;
         bool isAccessChecked;
 
-        /// <summary>「資料保留與清理」頁的「前往」帶 <c>?deleted=1</c> 進來時為 true：一進頁面就顯示已刪除的資料（0.9.133 起）。</summary>
-        [Parameter]
-        public bool InitialShowDeleted { get; set; }
+        /// <summary>第一次讀清單結束了沒（成功或失敗都算）：還沒時表格顯示骨架列（0.10.60 起，LoadingPlaceholders）。</summary>
+        bool hasLoaded;
+
+        /// <summary>對話窗「先開窗、再讀資料」的狀態（0.10.60 起）。</summary>
+        readonly FormLoadGate formLoad = new();
+
+        /// <summary>開頁時的清單條件（網址 → 這次登入記住的 → 預設）；欄位的 DefaultSortOrder 也用它。</summary>
+        ListQueryState initialQuery = new();
+        ListQueryPage? listQuery;
+
+        /// <summary>原本的預設排序：更新時間由新到舊（與預設相同的排序不寫進網址）。</summary>
+        static readonly ListSort DefaultSort = new(nameof(TeamAdapterModel.UpdatedAt), SortDirection.Descending);
 
         protected override async Task OnInitializedAsync()
         {
@@ -129,7 +163,13 @@ namespace MyProject.Web.Client.Views.Teams
 
             // 只有看得到「顯示已刪除」按鈕的人（刪除權限）才套用。
             canDelete = Permissions.CanAccessAction(MagicObjectHelper.角色_團隊清單, PermissionActions.Delete);
-            showDeleted = InitialShowDeleted && canDelete;
+            // 回到清單時條件還在（0.10.71 起）：網址或這次登入記住的關鍵字、頁碼、排序與「顯示已刪除」（含「資料保留與清理」頁帶的 ?deleted=1）。
+            listQuery = ListQueryNavigator.Open();
+            initialQuery = listQuery.Initial;
+            searchText = initialQuery.Keyword;
+            _pageIndex = initialQuery.Page;
+            (sortField, sortDirection) = initialQuery.Sort;
+            showDeleted = initialQuery.Deleted && canDelete;
             await ReloadAsync();
         }
 
@@ -150,11 +190,13 @@ namespace MyProject.Web.Client.Views.Teams
         {
             // 換頁、排序、搜尋、切換與刪除後都會走到這裡：勾選只在目前這一頁有效（0.9.132 起）。
             selectedRows = [];
+            listQuery?.Save(ListQueryState.ForList(searchText, _pageIndex, sortField, sortDirection, showDeleted, DefaultSort));
             Logger.LogDebug(
                 "Reloading teams. HasSearch={HasSearch}, SortField={SortField}, SortDirection={SortDirection}, PageIndex={PageIndex}, PageSize={PageSize}",
                 string.IsNullOrWhiteSpace(searchText) == false, sortField, sortDirection, _pageIndex, _pageSize);
 
             var allResult = await Api.GetAllAsync();
+            hasLoaded = true;
             if (!allResult.Success || allResult.Data is null)
             {
                 ViewNotification.Error(NotificationService, allResult.UserMessage());
@@ -237,30 +279,98 @@ namespace MyProject.Web.Client.Views.Teams
             Logger.LogDebug("Team refresh triggered.");
             if (await ReloadAsync())
             {
-                ViewNotification.Warning(NotificationService, "已更新最新資料");
+                ViewNotification.Success(NotificationService, "已更新最新資料");
             }
         }
 
         /// <summary>開修改窗：向伺服器讀這一筆的最新資料與版本號（伺服器寫「查看」稽核），以及可選的上層團隊。</summary>
         async Task OnEditAsync(TeamAdapterModel teamAdapterModel)
         {
+            if (Reachability.BlockIfUnreachable(NotificationService))
+            {
+                return;
+            }
+
+            // 0.10.60 起先開窗（窗內顯示骨架），再讀這一筆與上層團隊的候選；讀的期間使用者關窗就丟掉結果（FormLoadGate）。
+            var load = formLoad.Begin();
+            modalTitle = "修改團隊";
+            modalVisible = true;
             var result = await Api.GetAsync(teamAdapterModel.Id);
+            if (!formLoad.IsCurrent(load))
+            {
+                return;
+            }
+
             if (!result.Success || result.Data is null)
             {
+                formLoad.Cancel();
+                modalVisible = false;
                 ViewNotification.Error(NotificationService, result.UserMessage());
                 await ReloadAsync();
                 return;
             }
 
+            var candidates = await LoadParentCandidatesAsync(teamAdapterModel.Id);
+            if (!formLoad.IsCurrent(load))
+            {
+                return;
+            }
+
             isNewRecordMode = false;
-            modalTitle = "修改團隊";
+            isCopyMode = false;
             CurrentRecord = TeamDtoMapper.ToModel(result.Data);
-            parentCandidates = await LoadParentCandidatesAsync(teamAdapterModel.Id);
-            // ⚠️ 必須是開窗前的最後一步：任何預設值都要先塞完，否則會被當成使用者的變更。
+            parentCandidates = candidates;
+            // ⚠️ 必須是讀完前的最後一步：任何預設值都要先塞完，否則會被當成使用者的變更。
             dirtyTracker.Capture(CurrentRecord);
 
-            modalVisible = true;
+            formLoad.Complete(load);
             Logger.LogDebug("Opened edit modal for team. TeamId={TeamId}", teamAdapterModel.Id);
+        }
+
+        /// <summary>
+        /// 「複製」（0.10.64 起）：以這一筆為範本開新增視窗，改完按「儲存」才建立（規則見 <see cref="RecordCopies.Team"/>：
+        /// 代號留空、成員不複製）。和修改一樣向伺服器重讀這一筆；上層團隊只帶新團隊能選的候選。
+        /// </summary>
+        async Task OnCopyAsync(TeamAdapterModel teamAdapterModel)
+        {
+            if (Reachability.BlockIfUnreachable(NotificationService))
+            {
+                return;
+            }
+
+            var load = formLoad.Begin();
+            modalTitle = $"複製團隊（來源：{teamAdapterModel.Name}）";
+            modalVisible = true;
+            var result = await Api.GetAsync(teamAdapterModel.Id);
+            if (!formLoad.IsCurrent(load))
+            {
+                return;
+            }
+
+            if (!result.Success || result.Data is null)
+            {
+                formLoad.Cancel();
+                modalVisible = false;
+                ViewNotification.Error(NotificationService, result.UserMessage());
+                await ReloadAsync();
+                return;
+            }
+
+            var candidates = await LoadParentCandidatesAsync(0);
+            if (!formLoad.IsCurrent(load))
+            {
+                return;
+            }
+
+            CurrentRecord = RecordCopies.Team(TeamDtoMapper.ToModel(result.Data), candidates.Select(x => x.Id));
+            isNewRecordMode = true;
+            isCopyMode = true;
+            parentCandidates = candidates;
+            // ⚠️ 必須是讀完前的最後一步：範本內容不算使用者的變更（直接取消不必確認）。
+            dirtyTracker.Capture(CurrentRecord);
+
+            formLoad.Complete(load);
+            Logger.LogDebug("Opened copy modal for team. SourceTeamId={TeamId}", teamAdapterModel.Id);
         }
 
         /// <summary>名稱欄位的非同步檢查（<see cref="AsyncFieldCheck"/>）：回「名稱已存在」的訊息，沒衝突回 null（0.10.15 起）。</summary>
@@ -306,7 +416,7 @@ namespace MyProject.Web.Client.Views.Teams
                 }
                 else
                 {
-                    ViewNotification.Warning(NotificationService, $"已{(enable ? "啟用" : "停用")}「{record.Name}」");
+                    ViewNotification.Success(NotificationService, $"已{(enable ? "啟用" : "停用")}「{record.Name}」");
                 }
 
                 await ReloadAsync();
@@ -336,7 +446,7 @@ namespace MyProject.Web.Client.Views.Teams
         {
             Logger.LogInformation("Delete team requested. TeamId={TeamId}", teamAdapterModel.Id);
 
-            var ok = await ConfirmDialog.AskSoftDeleteRecordAsync(ModalService);
+            var ok = await ConfirmDialog.AskSoftDeleteRecordAsync(ModalService, teamAdapterModel.Name);
 
             if (!ok)
             {
@@ -354,7 +464,8 @@ namespace MyProject.Web.Client.Views.Teams
 
             Logger.LogInformation("Team delete completed. TeamId={TeamId}", teamAdapterModel.Id);
 
-            ViewNotification.Warning(NotificationService, "刪除成功");
+            ViewNotification.Deleted(NotificationService, $"已刪除「{teamAdapterModel.Name}」",
+                DeleteUndo.For([teamAdapterModel.Id], Api.RestoreAsync, () => ReloadAsync(), NotificationService, Logger));
 
             await ReloadAsync();
         }
@@ -374,10 +485,10 @@ namespace MyProject.Web.Client.Views.Teams
                     return;
                 }
 
-                batchDeleting = true;
                 var outcome = await BatchDelete.RunAsync(items, x => x.Id.ToString(), x => x.Name,
-                    x => Api.DeleteAsync(x.Id), Logger);
-                BatchDelete.Notify(NotificationService, outcome);
+                    x => Api.DeleteAsync(x.Id), Logger, batchDelete);
+                BatchDelete.Notify(NotificationService, outcome,
+                    DeleteUndo.For(outcome.DeletedFrom(items).Select(x => x.Id).ToList(), Api.RestoreAsync, () => ReloadAsync(), NotificationService, Logger));
                 await ReloadAsync();
             }
             catch (Exception ex)
@@ -387,8 +498,52 @@ namespace MyProject.Web.Client.Views.Teams
             }
             finally
             {
-                batchDeleting = false;
+                batchDelete.Finish();
             }
+        }
+
+        /// <summary>
+        /// 「還原選取」（0.10.71 起，可用性報告 S2）：已刪除清單逐筆呼叫還原 API，規則與稽核同單筆還原。
+        /// 由淺到深還原：同時勾了上層與下屬時，先還原上層。
+        /// </summary>
+        async Task OnBatchRestoreAsync()
+        {
+            try
+            {
+                var selected = selectedRows.ToDictionary(x => x.Id);
+                var items = selected.Values.OrderBy(x => DepthAmong(x, selected)).ToList();
+                if (items.Count == 0 || !await BatchRestore.AskAsync(ModalService, items.Select(x => x.Name).ToList()))
+                {
+                    return;
+                }
+
+                var outcome = await BatchRestore.RunAsync(items, x => x.Id.ToString(), x => x.Name,
+                    x => Api.RestoreAsync(x.Id), Logger, batchDelete);
+                BatchRestore.Notify(NotificationService, outcome);
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "Unhandled exception while batch restoring teams.");
+                ViewNotification.UnexpectedError(NotificationService, "還原團隊時發生未預期的錯誤，請稍後再試或聯絡系統管理員。", ex);
+            }
+            finally
+            {
+                batchDelete.Finish();
+            }
+        }
+
+        /// <summary>在勾選的團隊之中往上數的層數（已刪除的團隊不在 parentIds 裡，只看這次勾的）。</summary>
+        static int DepthAmong(TeamAdapterModel team, IReadOnlyDictionary<int, TeamAdapterModel> selected)
+        {
+            var depth = 0;
+            while (team.ParentId is { } parent && selected.TryGetValue(parent, out var parentTeam) && depth < selected.Count)
+            {
+                team = parentTeam;
+                depth++;
+            }
+
+            return depth;
         }
 
         /// <summary>往上數到最上層的層數；上限為團隊總數，資料若有循環也不會卡住。</summary>
@@ -435,7 +590,7 @@ namespace MyProject.Web.Client.Views.Teams
                 }
 
                 Logger.LogInformation("Team restore completed. TeamId={TeamId}", record.Id);
-                ViewNotification.Warning(NotificationService, "還原成功");
+                ViewNotification.Success(NotificationService, "還原成功");
                 await ReloadAsync();
             }
             catch (Exception ex)
@@ -449,11 +604,12 @@ namespace MyProject.Web.Client.Views.Teams
         {
             try
             {
-                var ok = await ConfirmDialog.AskDestructiveAsync(
+                var ok = await ConfirmDialog.AskIrreversibleAsync(
                     ModalService,
                     "永久刪除",
                     $"永久刪除「{record.Name}」後無法復原，使用者與這個團隊的關聯也會一併刪除。確定要永久刪除嗎？",
-                    "永久刪除");
+                    "永久刪除",
+                    record.Name);
                 if (!ok)
                 {
                     return;
@@ -468,7 +624,7 @@ namespace MyProject.Web.Client.Views.Teams
                 }
 
                 Logger.LogInformation("Team purge completed. TeamId={TeamId}", record.Id);
-                ViewNotification.Warning(NotificationService, "已永久刪除");
+                ViewNotification.Success(NotificationService, "已永久刪除");
                 await ReloadAsync();
             }
             catch (Exception ex)
@@ -480,14 +636,29 @@ namespace MyProject.Web.Client.Views.Teams
 
         async Task OnAddAsync()
         {
+            if (Reachability.BlockIfUnreachable(NotificationService))
+            {
+                return;
+            }
+
+            // 0.10.60 起先開窗（窗內顯示骨架），再讀上層團隊的候選（FormLoadGate）。
+            var load = formLoad.Begin();
+            modalTitle = "新增團隊";
+            modalVisible = true;
+            var candidates = await LoadParentCandidatesAsync(0);
+            if (!formLoad.IsCurrent(load))
+            {
+                return;
+            }
+
             CurrentRecord = new();
             isNewRecordMode = true;
-            modalTitle = "新增團隊";
-            parentCandidates = await LoadParentCandidatesAsync(0);
-            // ⚠️ 必須是開窗前的最後一步：任何預設值都要先塞完，否則會被當成使用者的變更。
+            isCopyMode = false;
+            parentCandidates = candidates;
+            // ⚠️ 必須是讀完前的最後一步：任何預設值都要先塞完，否則會被當成使用者的變更。
             dirtyTracker.Capture(CurrentRecord);
 
-            modalVisible = true;
+            formLoad.Complete(load);
             Logger.LogDebug("Opened create modal for team.");
         }
 
@@ -516,14 +687,21 @@ namespace MyProject.Web.Client.Views.Teams
         /// </summary>
         private async Task<bool> SaveAsync()
         {
+            // 讀取中「儲存」已停用；萬一還是走到這裡（例如鍵盤），不存、窗留著。
+            if (formLoad.IsLoading || saveFeedback.IsSaving)
+            {
+                return false;
+            }
+
             if (LocalEditContext is not null && await LocalEditContext.ValidateAsync() == false) // .NET 11：Validate() 已過時，ValidateAsync 也會跑非同步驗證
             {
                 IEnumerable<string> allErrors = LocalEditContext.GetValidationMessages();
                 foreach (var error in allErrors)
                 {
                     Logger.LogInformation("Team form validation failed. Error={Error}", error);
-                    ViewNotification.ValidationError(NotificationService, error);
                 }
+
+                ViewNotification.ValidationErrors(NotificationService, [.. allErrors]);
 
                 return false;
             }
@@ -554,29 +732,49 @@ namespace MyProject.Web.Client.Views.Teams
                 return false;
             }
 
-            VerifyRecordResult actionResult = isNewRecordMode
-                ? await Api.CreateAsync(dto)
-                : await Api.UpdateAsync(CurrentRecord.Id, dto);
+            // 送出期間「儲存」轉圈、不能再按（FormSaveFeedback）。
+            VerifyRecordResult actionResult;
+            int savedId = CurrentRecord.Id;
+            if (isNewRecordMode)
+            {
+                (actionResult, var created) = await saveFeedback.WhileSavingAsync(StateHasChanged, () => Api.CreateReturningAsync(dto));
+                savedId = created?.Id ?? 0;
+            }
+            else
+            {
+                actionResult = await saveFeedback.WhileSavingAsync(StateHasChanged, () => Api.UpdateAsync(CurrentRecord.Id, dto));
+            }
+
             Logger.LogInformation("Team save submitted. IsNew={IsNew}, TeamId={TeamId}", isNewRecordMode, CurrentRecord.Id);
 
             // 檢查通過不代表寫得進去：唯一索引、上層規則與並行衝突在伺服器端仍會擋下，
             // 忽略這個回傳值會讓失敗的儲存顯示成「新增成功」。
             if (!actionResult.Success)
             {
+                // 別人在開窗後改過這一筆（0.10.68 起）：窗不關，問要不要載入最新資料，你改的欄位保留。
+                if (StaleEditFlow.IsStale(actionResult))
+                {
+                    if (await StaleEditFlow.ReloadAsync(ModalService, NotificationService, Logger, actionResult.Message, CurrentRecord,
+                            async () => StaleLatest.From(await Api.GetAsync(CurrentRecord.Id), TeamDtoMapper.ToModel),
+                            dirtyTracker.Rebase, FieldLabels) is { } merged)
+                    {
+                        CurrentRecord = merged;
+                    }
+
+                    return false;
+                }
+
                 ViewNotification.Error(NotificationService, actionResult.Message);
 
                 return false;
             }
 
-            ViewNotification.Warning(NotificationService, isNewRecordMode ? "新增成功" : "修改成功");
-
-            if (isNewRecordMode)
-            {
-                _ = MessageService.SuccessAsync("新增成功");
-            }
-
-            await ReloadAsync();
+            ViewNotification.Success(NotificationService, isNewRecordMode ? "新增成功" : "修改成功");
             dirtyTracker.Clear();
+
+            // 存檔成功直接關窗，結果由右下角提示卡告知；清單在背景重讀（失敗時 ReloadAsync 自己會顯示錯誤），讀回來後剛存的那一列淡綠（0.10.62 起）。
+            _ = ReloadAsync();
+            _ = saveFeedback.HighlightAsync(savedId, () => InvokeAsync(StateHasChanged));
 
             return true;
         }
@@ -592,6 +790,14 @@ namespace MyProject.Web.Client.Views.Teams
         private async Task OnModalCancelHandleAsync(MouseEventArgs args)
         {
             modalVisible = true;
+            if (formLoad.IsLoading)
+            {
+                // 讀取中關窗：還沒有任何輸入，不必問；之後回來的資料丟掉（0.10.60 起）。
+                formLoad.Cancel();
+                modalVisible = false;
+                return;
+            }
+
             modalVisible = await FormModalFlow.ConfirmCloseAsync(ModalService, dirtyTracker.IsDirty(CurrentRecord));
 
             if (modalVisible == false)
@@ -599,6 +805,13 @@ namespace MyProject.Web.Client.Views.Teams
                 dirtyTracker.Clear();
                 Logger.LogDebug("Team modal cancelled.");
             }
+        }
+
+        /// <summary>換頁前使用者選了「放棄變更」（UnsavedChangesGuard，0.10.68 起）：關窗、清掉快照。</summary>
+        private void DiscardForNavigation()
+        {
+            modalVisible = false;
+            dirtyTracker.Clear();
         }
 
         public void OnEditContestChanged(EditContext context)

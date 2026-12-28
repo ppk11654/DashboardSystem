@@ -13,6 +13,7 @@ using MyProject.Models.Systems;
 using MyProject.Web.Client.Api;
 using MyProject.Web.Client.Auth;
 using MyProject.Web.Client.Views.Admins;
+using MyProject.Web.Components.Commons;
 
 namespace MyProject.Tests.Components;
 
@@ -32,6 +33,7 @@ public sealed class SystemReportViewTests : ComponentTestBase
         Services.AddLogging();
         Services.AddSingleton(currentUser);
         TestPagePermissions.AddTo(Services);
+        Services.AddScoped<ListQueryNavigator>();
         Services.AddSingleton(sp =>
         {
             var http = new HttpClient(handler) { BaseAddress = new Uri("https://localhost/") };
@@ -48,7 +50,7 @@ public sealed class SystemReportViewTests : ComponentTestBase
 
         var cut = Render<SystemReportView>();
 
-        Assert.Contains("alert-danger", cut.Markup, StringComparison.Ordinal);
+        Assert.Contains("你沒有權限存取此頁面", cut.Find("h1").TextContent, StringComparison.Ordinal);
         Assert.Empty(handler.Requests);
     }
 

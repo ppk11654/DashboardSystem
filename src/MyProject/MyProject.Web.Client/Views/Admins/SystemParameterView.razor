@@ -7,9 +7,7 @@
 }
 else if (string.IsNullOrEmpty(RoleMessage) == false)
 {
-    <div class="alert alert-danger" role="alert">
-        @RoleMessage
-    </div>
+    <AccessDeniedNotice />
 }
 else
 {
@@ -48,12 +46,17 @@ else
                     {
                         <div class="system-parameter-orphan">
                             <code>@orphan.ParameterKey</code>
-                            <CrudActionButton Title="移除" Icon="delete"
+                            <CrudActionButton Title="移除" Icon="close"
                                               OnClick="@(async () => await OnRemoveOrphanAsync(orphan))" />
                         </div>
                     }
                 </div>
             }
+        }
+        else if (!hasLoaded)
+        {
+            @* 第一次讀取中：骨架（0.10.60 起，LoadingPlaceholders）。 *@
+            @LoadingPlaceholders.Block
         }
 
         @foreach (var group in Groups)
@@ -130,12 +133,16 @@ else
             修改窗：小型表單，刻意不用 EditForm（含 EditForm 的窗依慣例是 95vw 的大窗，見 FormModalConventionTests）。
             尺寸寫在 MyProject.Web.Client/Commons/OverlayStyles.razor 的 .system-parameter-modal（速查 §6.4）。
         *@
-        <Modal Title="修改系統參數"
+        @* 換頁攔截（0.10.68 起）：視窗開著而且有未儲存的變更時，返回鍵、側邊選單先問；關分頁出瀏覽器提示。 *@
+        <UnsavedChangesGuard IsDirty="@(() => modalVisible && editForm != openedForm)" OnDiscard="DiscardForNavigation" />
+
+        <Modal TitleTemplate="@DialogHelpButton.Title("修改系統參數", "修改窗的欄位")"
                Class="system-parameter-modal"
                @bind-Visible="@modalVisible"
                Keyboard="true"
                MaskClosable="false"
                OkText="@("儲存")"
+               ConfirmLoading="@saveFeedback.IsSaving"
                CancelText="@("取消")"
                OnOk="OnModalOkAsync"
                OnCancel="OnModalCancelAsync">

@@ -1,7 +1,8 @@
 // WASM 遷移 M2（0.10.1）的實機情境：個人資料頁以 WebAssembly 執行、WASM 外框（選單、頂欄、通知、公告、操作說明）、
-// Server 與 WASM 頁面互相切換、強制改密碼導向、從 WASM 頁登出、換人登入不沿用上一個人的 Token、斷線不卡死，
+// 從側邊欄換頁（0.10.8 起全部頁面都在 WASM，不再有 Server 頁面）、強制改密碼導向、從 WASM 頁登出、換人登入不沿用上一個人的 Token、斷線不卡死，
 // 最後跑全部路由的煙霧測試。用法見同資料夾的 README.md。結果寫到 E2E_OUT_DIR/m02-results.json 與 smoke-results.json。
 import { callApi, createRecorder, createUser, execute, launchBrowser, login, newContext, query, screenshot } from './common.mjs';
+import { ERROR_NOTICE, NOTICE, NOTICE_CLOSE } from './crud-ui.mjs';
 import { runSmoke } from './smoke-routes.mjs';
 
 const recorder = createRecorder('m02-results.json');
@@ -76,13 +77,13 @@ try {
   await page.getByRole('button', { name: /儲\s*存/ }).click();
   await page.locator('.user-menu-name', { hasText: /^support$/ }).waitFor({ timeout: 15000 });
 
-  // W4：操作說明窗：七個章節、相關頁面。
+  // W4：操作說明窗：「一分鐘看懂」（0.10.72 起打開時先看它）、「全部」與七個章節。
   await page.locator('.page-help-button').click();
   await page.locator('.page-help-modal .page-help-nav-item').first().waitFor({ timeout: 15000 });
   const helpSections = await page.locator('.page-help-modal .page-help-nav-item').count();
   await screenshot(page, 'W4-help');
   await page.keyboard.press('Escape');
-  recorder.add('W4', '操作說明窗', helpSections === 8, `目錄項目 ${helpSections} 個（「全部」＋七個章節）`);
+  recorder.add('W4', '操作說明窗', helpSections === 9, `目錄項目 ${helpSections} 個（「一分鐘看懂」＋「全部」＋七個章節）`);
 
   // W5：通知：伺服器端新增一則給 support 的通知，打開鈴鐺看得到，點下去標為已讀並導到連結。
   const support = query("SELECT Id FROM MyUser WHERE Account = 'support'")[0].Id;
@@ -132,13 +133,13 @@ try {
   await ctx.setOffline(true);
   await page.getByRole('button', { name: /儲\s*存/ }).click();
   // 0.10.11 起瀏覽器確定離線時訊息是「目前離線，請恢復連線後再試。」（只是伺服器連不上時才是「目前無法連線到伺服器…」）。
-  const offlineToast = page.locator('.ant-notification-notice', { hasText: '目前離線，請恢復連線後再試' });
+  const offlineToast = page.locator(ERROR_NOTICE, { hasText: '目前離線，請恢復連線後再試' });
   await offlineToast.waitFor({ timeout: 15000 });
   await screenshot(page, 'W8-offline');
   await ctx.setOffline(false);
-  await page.locator('.ant-notification-notice-close').first().click().catch(() => {});
+  await page.locator(NOTICE_CLOSE).first().click().catch(() => {});
   await page.getByRole('button', { name: /儲\s*存/ }).click();
-  await page.locator('.ant-notification-notice', { hasText: '已更新姓名' }).waitFor({ timeout: 15000 });
+  await page.locator(NOTICE, { hasText: '已更新姓名' }).waitFor({ timeout: 15000 });
   recorder.add('W8', '斷線時操作出現提示、不卡死；恢復後可存檔', true, '離線時出現「目前離線，請恢復連線後再試。」；恢復連線後存檔成功');
 
   // W9：從 WASM 頁面登出：確認窗、撤銷刷新 Token、清掉瀏覽器存的 Token、回到登入頁。

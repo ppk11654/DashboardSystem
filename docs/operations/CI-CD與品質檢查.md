@@ -1,10 +1,10 @@
 ﻿# CI-CD 與品質檢查
 
-- 文件版本：1.23
+- 文件版本：1.25
 - 文件狀態：已實作（本機品質關卡）
-- 現行系統版本：0.10.34
+- 現行系統版本：0.10.80
 - 首次實作版本：0.2.8
-- 最後核對日期：2026/11/16
+- 最後核對日期：2026/12/20
 
 > ⚠️ **腳手架沒有 CI。** 原本的 GitHub Actions 工作流程已於 **2026-09-20** 移除，repo 根目錄沒有 `.github/` 資料夾。
 > **沒有任何機制會自動擋下違規**，品質關卡全靠提交前在本機執行 `scripts/Invoke-QualityGate.ps1`（0.9.89 起，見 §1）。
@@ -17,6 +17,7 @@
 pwsh ./scripts/Invoke-QualityGate.ps1          # 完整關卡，約 5 分鐘（0.10.34 實測：測試含覆蓋率約 3.5 分鐘、format 約 1 分鐘）
 pwsh ./scripts/Invoke-QualityGate.ps1 -Quick   # 略過弱點掃描（不需連網），約少 10 秒
 pwsh ./scripts/Test-CrudGenerator.ps1           # 不在關卡裡（數分鐘）：修改 CRUD 產生器或樣板後必跑（0.9.110 起），在暫存 worktree 產生三種模組並跑全部測試
+pwsh ./scripts/Invoke-E2ERegression.ps1 -Scripts smoke-routes,…   # 不在關卡裡：實機回歸，每支各用一台全新主機、預設同時 3 支（要跑哪幾支見 scripts/e2e/README.md）
 ```
 
 從任何目錄執行都可以（腳本以自己的位置找 repo 根目錄）。**全部通過（結束代碼 0）才提交。**
@@ -27,7 +28,7 @@ pwsh ./scripts/Test-CrudGenerator.ps1           # 不在關卡裡（數分鐘）
 | 1 | Restore | `dotnet restore` | 套件還原失敗（腳本會把 `NUGET_HTTP_TIMEOUT_SECONDS` 設為 180，見 §4）|
 | 2 | Build | `dotnet build --configuration Release --no-restore` | 編譯錯誤與**任何警告**（`TreatWarningsAsErrors`）|
 | 3 | Format | `dotnet format --verify-no-changes --no-restore` | 格式不符 `.editorconfig`；改跑不帶旗標的 `dotnet format` 會自動修正 |
-| 4 | Test | `dotnet test --configuration Release --no-build --collect:"XPlat Code Coverage" --settings src/MyProject/coverage.runsettings` | 約 3,319 個測試（0.10.34），含十多組慣例守門測試；同時蒐集覆蓋率（0.10.34 起），結果放在系統暫存資料夾的 `MyProject-QualityGate-Coverage` |
+| 4 | Test | `dotnet test --configuration Release --no-build --collect:"XPlat Code Coverage" --settings src/MyProject/coverage.runsettings` | 約 3,900 個測試（0.10.75），含十多組慣例守門測試；同時蒐集覆蓋率（0.10.34 起），結果放在系統暫存資料夾的 `MyProject-QualityGate-Coverage` |
 | 5 | Coverage | `scripts/Test-CoverageThreshold.ps1` | 伺服器端整體的行／分支覆蓋率，與權限、資料範圍、登入與 Token、稽核共 18 個安全關鍵檔案低於門檻（0.10.34 起，只防退步；見[測試指南 §4](../guides/測試指南.md)）|
 | 6 | Docs encoding | `scripts/Test-DocsEncoding.ps1` | `docs/**/*.md` 與根目錄 `*.md` 沒有 BOM 或有亂碼（見 §3）|
 | 7 | CRUD anchors | `scripts/New-CrudModule.ps1 -CheckAnchors`（一般、`-WithTeams`、`-AdminOnly` 三種，約 1～2 秒）| CRUD 產生器的登記錨點失效：被登記的檔案改了寫法，產生器下次使用時才會「找不到登記位置」（0.9.153 起；0.9.133 起壞了兩週才發現）。只檢查插得進去、不寫檔；產出的模組能否建置與通過測試仍要跑 `Test-CrudGenerator.ps1`。repo 沒有產生器時略過 |
@@ -140,7 +141,7 @@ pwsh ./scripts/Test-DocsEncoding.ps1
 
 ```powershell
 $allowed = @()   # 0.9.164 起是空的
-$output = dotnet list src/MyProject/DashboardSystem.slnx package --vulnerable --include-transitive 2>&1 | Out-String
+$output = dotnet list src/MyProject/MyProject.slnx package --vulnerable --include-transitive 2>&1 | Out-String
 $found = [regex]::Matches($output, 'advisories/(?<id>[A-Za-z0-9-]+)') |
   ForEach-Object { $_.Groups['id'].Value } | Sort-Object -Unique
 $unexpected = @($found | Where-Object { $allowed -notcontains $_ })   # 非空 → 失敗
@@ -152,6 +153,7 @@ $stale = @($allowed | Where-Object { $found -notcontains $_ })        # 非空 �
 > 允許清單不需變動。
 > 2026-10-13 起 `MimeKit` 遞移帶入的 `System.Security.Cryptography.Pkcs` 10.0.0 出現弱點諮詢，
 > 0.9.126 以直接參考修補版處理，允許清單仍不需變動（見 §4.3）；0.9.164 起 MimeKit 4.18.2 改相依修補版，直接參考已移除。
+> 0.10.80 起 `MailKit` 5.1.1 改相依 `MimeKit.Core`，不再帶入 `BouncyCastle.Cryptography` 與較新的 Pkcs；`PDFsharp-MigraDoc` 帶入的舊版 Pkcs 因此露出來，處置見 §4.6。
 
 它與 restore/build 階段的 `NU1903` 稽核警告仍是兩條獨立路徑。
 
@@ -192,17 +194,45 @@ $stale = @($allowed | Where-Object { $found -notcontains $_ })        # 非空 �
 
 ### 4.4 刻意不升到最新版的套件（0.9.164）
 
-0.9.164 把套件全部升到最新，只有下面兩個例外。原因與升級條件也寫在 `Directory.Packages.props` 的註解；兩者都是**編譯通過、執行才出錯**，只有完整測試抓得到。
+0.9.164 把套件全部升到最新，只有下面兩個例外（`OpenAI` 已於 0.10.55 解除，見表格下方）。原因與升級條件也寫在 `Directory.Packages.props` 的註解；兩者都是**編譯通過、執行才出錯**，只有完整測試抓得到。
 
 0.10.14 升級 .NET 11：ASP.NET Core／EF Core（含 Redis 快取）11.0.0、Swashbuckle.AspNetCore 11.0.1、bunit 2.15.2、NLog.Web.AspNetCore 6.3.0、Microsoft.NET.Test.Sdk 18.12.0；
 AntDesign 改用預覽版 `1.6.3-dotnet11.rc3`（唯一替 net11.0 編譯的版本，正式版釋出後換掉）；沒有在用的 `Microsoft.AspNetCore.OpenApi` 移除。
-刻意不變的：Agent Framework（`Microsoft.Agents.AI` ×2，0.10.22 起拿掉 Workflows）1.28、`Microsoft.Extensions.AI.OpenAI` 10.11、`OpenAI` 2.14（MAF 已是最新且綁 M.E.AI 10.11）、`PDFsharp-MigraDoc`、`ClosedXML`（授權原因）、`MailKit`（新版是主版號升級，另案評估）；`AutoMapper` 0.10.23 起已改為 Mapperly（15 版起改商業授權）。
+刻意不變的：Agent Framework（`Microsoft.Agents.AI` ×2，0.10.22 起拿掉 Workflows）1.28、`Microsoft.Extensions.AI.OpenAI` 10.11、`OpenAI` 2.14（MAF 已是最新且綁 M.E.AI 10.11；這三個 0.10.55 已一起升級，見下方）、`PDFsharp-MigraDoc`、`ClosedXML`（授權原因）、`MailKit`（新版是主版號升級，另案評估）；`AutoMapper` 0.10.23 起已改為 Mapperly（15 版起改商業授權）。
 完整理由見 [升級 .NET 11 測試報告 A.1](../migration/測試報告/升級NET11.md)。
 
 | 套件 | 停在 | 不升的原因 | 什麼時候可以升 |
 |------|------|------|------|
 | `PDFsharp-MigraDoc` | 6.2.4（MIT） | 6.5.0 起授權改為 **AGPL-3.0 或商業授權**，程式必須呼叫 `PdfSharpLicense.SetAgplLicense()` 或載入商業授權碼，否則產生 PDF 時丟 `PdfSharpLicenseException`。AGPL 會要求公開衍生產品的原始碼 | 決定授權方式（購買商業授權，或接受 AGPL）之後 |
-| `OpenAI` | 2.14.0 | 2.15.0 改了 `ResponsesClient.CreateResponseStreamingAsync` 的簽章；`Microsoft.Extensions.AI.OpenAI` 10.11.0 是對著 2.14 編譯的，執行時丟 `MissingMethodException`（MAF 1.28 也相依 2.14.0） | `Microsoft.Extensions.AI.OpenAI` 釋出相依 2.15 以上的版本後，一起升 |
+| ~~`OpenAI`~~ | ~~2.14.0~~（0.10.55 已解除） | 2.15.0 改了 `ResponsesClient.CreateResponseStreamingAsync` 的簽章；`Microsoft.Extensions.AI.OpenAI` 10.11.0 是對著 2.14 編譯的，執行時丟 `MissingMethodException`（MAF 1.28 也相依 2.14.0） | 已達成：`Microsoft.Extensions.AI.OpenAI` 11.1.0 與 MAF 1.29.0 都相依 2.15.0，0.10.55 四個一起升 |
+
+0.10.55 另把 ASP.NET Core／EF Core（含 Redis 快取）升到 11.0.1、QRCoder 1.9.0、Microsoft.NET.Test.Sdk 18.13.0、coverlet.collector 10.1.1、xunit.runner.visualstudio 4.0.2；
+`MailKit` 5.x（主版號升級，只多 IMAP 功能）與 `AntDesign`（還沒有 .NET 11 正式版）維持不變。見[變更紀錄](../changelog/2026-12-10-弱點修補與套件更新.md)。
+
+0.10.80 升 `MailKit` 5.1.1（5.1.1 是安全修正版、4.x 停止維護、不再相依 BouncyCastle；程式只補 `using MailKit;`）、`Markdig` 1.7.1、`QRCoder` 1.10.0，並以直接參考把 SQLite 原生程式庫固定在 3.55.0（EF Core 只要求 `>= 3.53.4`，不直接參考就停在 3.53.4）。
+`PDFsharp-MigraDoc` 仍停在 6.2.4：同一次調查了替代品，不需要商業授權又被大量使用的只有 6.2.4 本身與無頭瀏覽器轉 PDF（`Microsoft.Playwright`），使用者決定維持；6.2.4 出現修不了的問題時，備案是 Playwright 把報告 HTML 轉成 PDF。
+兩版逐項對照的結果見 [套件升級測試報告](../migration/測試報告/套件升級-SQLite3.55與MailKit5.md)。
+
+### 4.5 已解決：GHSA-jhxf-6qff-p2jg（0.10.55）
+
+| 項目 | 內容 |
+|------|------|
+| 套件 | `Microsoft.Bcl.Cryptography` 10.0.2（受影響範圍 `>= 10.0.0, <= 10.0.15` 與 `11.0.0`，修補版 **10.0.16／11.0.1**；同一則諮詢也涵蓋 `System.Text.Json`、`System.Formats.Cbor` 與 .NET 執行環境 11.0.0） |
+| Advisory | [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) / CVE-2026-128145（High，CVSS 7.5）—— 特製的 JSON／CBOR 讓驗證耗盡 CPU，不需登入即可造成阻斷服務，2026-12-08 發布 |
+| 引入來源 | `Microsoft.AspNetCore.Authentication.JwtBearer` → `Microsoft.IdentityModel.Protocols.OpenIdConnect` 8.19.2 → `Microsoft.IdentityModel.Tokens` **遞移**引入（`MyProject.Web` 與參考它的 `MyProject.Tests`） |
+| 為何升主套件不夠 | JwtBearer 11.0.1 仍相依 IdentityModel 8.19.2；IdentityModel 最新 8.25.0 也仍相依 10.0.2 |
+| 處置 | `Directory.Packages.props` 加 `Microsoft.Bcl.Cryptography` 11.0.1，由 `MyProject.Web.csproj` **直接參考**覆蓋（同 §4.3 的做法，不啟用全域 `CentralPackageTransitivePinningEnabled`）；同時把 ASP.NET Core／EF Core 升到 11.0.1。部署主機的執行環境也要升到 11.0.1 以上 |
+| 移除條件 | IdentityModel 改相依 `>= 10.0.16` 或 `11.0.1` 之後，`PackageVersion` 與 `PackageReference` 一起拿掉 |
+
+### 4.6 已解決：PDFsharp 帶入的 Pkcs 8.0.1（0.10.80）
+
+| 項目 | 內容 |
+|------|------|
+| 套件 | `System.Security.Cryptography.Pkcs` 8.0.1（同 §4.3 的兩則諮詢 GHSA-2fmv-rv2c-59x7、GHSA-846f-f764-76mx） |
+| 引入來源 | `PDFsharp-MigraDoc` 6.2.4 **遞移**引入。以前 `MailKit` 4 → `MimeKit` 4 帶入的較新版本把它蓋過；0.10.80 升 `MailKit` 5.1.1（改相依 `MimeKit.Core`）後露出來 |
+| 受影響的專案 | 只有 `MyProject.Tests`。`MyProject.Web` 用的是 ASP.NET Core 共用框架內建的 Pkcs，在 Web 直接參考套件版反而報 `NU1510`（NuGet 會剪掉這個參考） |
+| 處置 | `Directory.Packages.props` 加 `System.Security.Cryptography.Pkcs` 11.0.1，由 `MyProject.Tests.csproj` **直接參考**覆蓋 |
+| 移除條件 | `PDFsharp-MigraDoc` 改相依 Pkcs `>= 8.0.2`（或不再相依）之後，`PackageVersion` 與 `PackageReference` 一起拿掉 |
 
 ---
 

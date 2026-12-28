@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Hosting;
+﻿using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
@@ -954,6 +954,24 @@ public sealed class ApiIntegrationTests : IClassFixture<ApiTestApplicationFactor
     }
 
     /// <summary>
+    /// API 的回應一律 <c>Cache-Control: no-store</c>（0.10.74 起）：附件、備份與匯出檔都經 /api/ 下載，不可留在瀏覽器或代理的快取裡。
+    /// 成功、未登入（401）與找不到（404）都要有；已經自己設定的（串流的 no-cache, no-transform）不覆蓋。
+    /// </summary>
+    [Theory]
+    [InlineData("/api/v1/shell/culture")]
+    [InlineData("/api/v1/Auth/me")]
+    [InlineData("/api/v1/downloads/not-a-ticket")]
+    public async Task ApiResponses_ShouldNotBeCached(string path)
+    {
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        var response = await client.GetAsync(path);
+
+        Assert.True(response.Headers.CacheControl?.NoStore, $"{path}（{(int)response.StatusCode}）的 Cache-Control 是「{response.Headers.CacheControl}」");
+    }
+
+
+    /// <summary>
     /// /UploadFiles 曾是把 DownloadPath 直接掛出去的靜態檔案端點（只認登入 Cookie）。0.10.8 起不發 Cookie、也沒有地方連到它，整個移除：
     /// 下載一律走一次性票證（DownloadsController）。
     /// 0.10.10 起同站台模式下不是實體檔案的網址一律回前端的 index.html（SPA 回退），所以改成確認拿到的是前端入口頁、不是檔案。
@@ -1198,12 +1216,12 @@ public class ApiTestApplicationFactory : WebApplicationFactory<Program>
             ["SystemSettings:ExternalFileSystem:BackupPath"] = Path.Combine(rootPath, "Backup"),
             // 同理：第一次寫稽核就會產生防竄改金鑰檔，每日檢查也會寫檢查點（0.9.175 起）。
             ["SystemSettings:ExternalFileSystem:AuditKeyPath"] = Path.Combine(rootPath, "AuditKey"),
+            // 同理：系統備份會把資料根目錄底下全部打包（0.10.58 起）。漏掉這一行，備份測試會打包開發者真正的資料夾。
+            ["SystemSettings:ExternalFileSystem:DataRootPath"] = rootPath,
             // 明寫 None：開發者本機若用 User Secrets／環境變數開了 Smtp，整合測試也不可以真的寄信。
             // Pickup 資料夾同樣指到 rootPath，切換 provider 的子類才不會寫進真正的信件資料夾。
             ["EmailSettings:Provider"] = "None",
-            ["EmailSettings:PickupDirectory"] = Path.Combine(rootPath, "Mails"),
-            ["ProjectMonitor:HttpTimeoutSeconds"] = "2",
-            ["ProjectMonitor:DbTimeoutSeconds"] = "2",
+            ["EmailSettings:PickupDirectory"] = Path.Combine(rootPath, "Mails")
         };
     }
 }
@@ -1426,5 +1444,3 @@ public sealed class ContractProbeController : ControllerBase
         }
     }
 }
-
-

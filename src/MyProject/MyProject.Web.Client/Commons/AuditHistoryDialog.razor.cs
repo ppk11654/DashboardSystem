@@ -2,13 +2,14 @@ using AntDesign;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
 using MyProject.Models.AdapterModel;
+using MyProject.Share.Helpers;
 using MyProject.Web.Client.Auth;
 
 namespace MyProject.Web.Components.Commons;
 
 public partial class AuditHistoryDialog
 {
-    private const int PageSize = 10;
+    private static int PageSize => MagicObjectHelper.PageSize;
 
     [Inject]
     public IAuditHistorySource Source { get; set; } = default!;
@@ -106,7 +107,7 @@ public partial class AuditHistoryDialog
                 return;
             }
 
-            ViewNotification.UnexpectedError(NotificationService, $"載入異動歷程失敗：{ex.GetType().Name}。", ex);
+            ViewNotification.UnexpectedError(NotificationService, $"載入異動歷程失敗，請稍後再試或聯絡系統管理員。", ex);
             items = [];
             total = 0;
         }

@@ -10,6 +10,7 @@ using MyProject.Models.AdapterModel;
 using MyProject.Share.Helpers;
 using MyProject.Web.Client.Api;
 using MyProject.Web.Client.Auth;
+using MyProject.Web.Client.Commons;
 using MyProject.Web.Components.Commons;
 
 namespace MyProject.Web.Client.Views.Admins
@@ -20,6 +21,10 @@ namespace MyProject.Web.Client.Views.Admins
     /// </summary>
     public partial class MyUserView
     {
+        /// <summary>伺服器連不連得上（0.10.63 起）：連不上時開窗方法直接說明、不開窗。</summary>
+        [Inject]
+        public ServerReachability Reachability { get; set; } = default!;
+
         [Inject]
         public IJSRuntime JSRuntime { get; set; } = default!;
 
@@ -33,9 +38,6 @@ namespace MyProject.Web.Client.Views.Admins
         public ModalService modalService { get; set; } = default!;
 
         [Inject]
-        public MessageService messageService { get; set; } = default!;
-
-        [Inject]
         public NotificationService notificationService { get; set; } = default!;
 
         [Inject]
@@ -46,6 +48,10 @@ namespace MyProject.Web.Client.Views.Admins
 
         [Inject]
         public ILogger<MyUserView> logger { get; set; } = default!;
+
+        /// <summary>清單條件的網址與記憶（0.10.71 起，可用性報告 S2）：回到清單時關鍵字、頁碼、排序與「顯示已刪除」還在。</summary>
+        [Inject]
+        public ListQueryNavigator ListQueryNavigator { get; set; } = default!;
 
         /// <summary>匯出 Excel：與清單同一個查詢（伺服器產生檔案並寫稽核），超過上限筆數時顯示原因。</summary>
         private async Task OnExportExcelAsync()
@@ -86,7 +92,7 @@ namespace MyProject.Web.Client.Views.Admins
 
         List<MyUserAdapterModel> myUserAdapterModels = new();
         IEnumerable<MyUserAdapterModel> selectedRows = [];
-        bool batchDeleting;
+        readonly BatchDeleteProgress batchDelete = new();
         List<RoleViewAdapterModel> roleViewAdapterModels = new();
 
         string modalTitle = "使用者維護";
@@ -97,16 +103,46 @@ namespace MyProject.Web.Client.Views.Admins
         string RoleMessage = string.Empty;
         bool isAccessChecked;
 
+        /// <summary>第一次讀清單結束了沒（成功或失敗都算）：還沒時表格顯示骨架列（0.10.60 起，LoadingPlaceholders）。</summary>
+        bool hasLoaded;
+
+        /// <summary>修改／新增窗與複製窗「先開窗、再讀資料」的狀態（0.10.60 起）。</summary>
+        readonly FormLoadGate formLoad = new();
+        readonly FormLoadGate copyLoad = new();
+
         /// <summary>
         /// 未儲存變更偵測。開窗時 Capture、按取消／儲存時比對，
         /// 「改了又改回原值」視為無變更，不會白問使用者一次。
         /// </summary>
         private readonly FormDirtyTracker dirtyTracker = new();
 
+        /// <summary>版本衝突合併時說出「兩邊都改過」的欄位（屬性→畫面上的欄位名稱，StaleEditFlow，0.10.68 起）。</summary>
+        private static readonly Dictionary<string, string> FieldLabels = new()
+        {
+            [nameof(MyUserAdapterModel.Account)] = "帳號",
+            [nameof(MyUserAdapterModel.Password)] = "密碼",
+            [nameof(MyUserAdapterModel.Name)] = "名稱",
+            [nameof(MyUserAdapterModel.Email)] = "Email",
+            [nameof(MyUserAdapterModel.RoleViewId)] = "角色",
+            [nameof(MyUserAdapterModel.AdditionalRoleIds)] = "額外角色",
+            [nameof(MyUserAdapterModel.TeamNames)] = "團隊",
+            [nameof(MyUserAdapterModel.Status)] = "啟用",
+            [nameof(MyUserAdapterModel.IsAdmin)] = "管理員",
+        };
 
-        /// <summary>「資料保留與清理」頁的「前往」帶 <c>?deleted=1</c> 進來時為 true：一進頁面就顯示已刪除的資料（0.9.133 起）。</summary>
-        [Parameter]
-        public bool InitialShowDeleted { get; set; }
+        /// <summary>存檔的回饋：儲存中轉圈、成功直接關窗、清單列淡綠標示（0.10.62 起，FormSaveFeedback）。</summary>
+        private readonly FormSaveFeedback saveFeedback = new();
+
+        /// <summary>清單上剛存的那一列淡綠色（Table 的 RowClassName）。</summary>
+        string SavedRowClass(RowData<MyUserAdapterModel> row) => saveFeedback.RowClass(row.Data.Id);
+
+
+        /// <summary>開頁時的清單條件（網址 → 這次登入記住的 → 預設）；欄位的 DefaultSortOrder 也用它。</summary>
+        ListQueryState initialQuery = new();
+        ListQueryPage? listQuery;
+
+        /// <summary>原本的預設排序：帳號由小到大（與預設相同的排序不寫進網址）。</summary>
+        static readonly ListSort DefaultSort = new(nameof(MyUserAdapterModel.Account), SortDirection.Ascending);
 
         protected override async Task OnInitializedAsync()
         {
@@ -121,13 +157,17 @@ namespace MyProject.Web.Client.Views.Admins
                 return;
             }
 
-            await LoadFormOptionsAsync();
-
-            // ⚠️ 勾選欄要在表格第一次畫出來之前定案（見分類頁的說明）：選項讀完才開始畫。
+            // ⚠️ 勾選欄要在表格第一次畫出來之前定案（見分類頁的說明）：它只看權限與「顯示已刪除」，不必等選項。
+            // 0.10.60 起權限判定完就畫出框架，選項與清單平行讀（之前要等選項讀完才畫，內容區整片空白）。
+            // 回到清單時條件還在（0.10.71 起）：網址或這次登入記住的關鍵字、頁碼、排序與「顯示已刪除」（含「資料保留與清理」頁帶的 ?deleted=1）。
+            listQuery = ListQueryNavigator.Open();
+            initialQuery = listQuery.Initial;
+            searchText = initialQuery.Keyword;
+            _pageIndex = initialQuery.Page;
+            (sortField, sortDirection) = initialQuery.Sort;
+            showDeleted = initialQuery.Deleted;
             isAccessChecked = true;
-
-            showDeleted = InitialShowDeleted;
-            await ReloadAsync();
+            await Task.WhenAll(LoadFormOptionsAsync(), ReloadAsync());
         }
 
         /// <summary>目前的搜尋、排序、分頁與「顯示已刪除」（清單與匯出共用）。</summary>
@@ -147,6 +187,7 @@ namespace MyProject.Web.Client.Views.Admins
         {
             // 換頁、排序、搜尋、切換與刪除後都會走到這裡：勾選只在目前這一頁有效（0.9.132 起）。
             selectedRows = [];
+            listQuery?.Save(ListQueryState.ForList(searchText, _pageIndex, sortField, sortDirection, showDeleted, DefaultSort));
             logger.LogDebug(
                 "Reloading users. HasSearch={HasSearch}, SearchLength={SearchLength}, SortField={SortField}, SortDirection={SortDirection}, PageIndex={PageIndex}, PageSize={PageSize}",
                 string.IsNullOrWhiteSpace(searchText) == false,
@@ -158,6 +199,7 @@ namespace MyProject.Web.Client.Views.Admins
 
             // 「顯示已刪除」開啟時改讀已刪除的資料（0.9.95 起）；搜尋稽核由伺服器寫（只有按「搜尋」才帶 RecordSearch）。
             var result = await Api.SearchAsync(BuildRequest(recordSearch));
+            hasLoaded = true;
             if (!result.Success || result.Data is null)
             {
                 ViewNotification.Error(notificationService, result.UserMessage());
@@ -195,31 +237,46 @@ namespace MyProject.Web.Client.Views.Admins
             logger.LogDebug("User refresh triggered.");
             if (await ReloadAsync())
             {
-                ViewNotification.Warning(notificationService, "已更新最新資料");
+                ViewNotification.Success(notificationService, "已更新最新資料");
             }
         }
 
         /// <summary>開修改窗：向伺服器讀這一筆的最新資料、額外角色、團隊與版本號（伺服器寫「查看」稽核）。</summary>
         async Task OnEditAsync(MyUserAdapterModel myUserAdapterModel)
         {
+            if (Reachability.BlockIfUnreachable(notificationService))
+            {
+                return;
+            }
+
+            // 0.10.60 起先開窗（窗內顯示骨架），再讀選項與這一筆；讀的期間使用者關窗就丟掉結果（FormLoadGate）。
+            var load = formLoad.Begin();
+            modalTitle = "修改使用者";
+            modalVisible = true;
             await LoadFormOptionsAsync();
             var result = await Api.GetAsync(myUserAdapterModel.Id);
+            if (!formLoad.IsCurrent(load))
+            {
+                return;
+            }
+
             if (!result.Success || result.Data is null)
             {
+                formLoad.Cancel();
+                modalVisible = false;
                 ViewNotification.Error(notificationService, result.UserMessage());
                 await ReloadAsync();
                 return;
             }
 
             isNewRecordMode = false;
-            modalTitle = "修改使用者";
             CurrentRecord = UserDtoMapper.ToModel(result.Data);
 
-            // ⚠️ 必須是開窗前的最後一步：任何預設值與關聯資料都要先塞完，
+            // ⚠️ 必須是讀完前（formLoad.Complete 之前）的最後一步：任何預設值與關聯資料都要先塞完，
             //    否則那些值會被當成「使用者的變更」。
             dirtyTracker.Capture(CurrentRecord);
 
-            modalVisible = true;
+            formLoad.Complete(load);
             logger.LogDebug("Opened edit modal for user. UserId={UserId}", myUserAdapterModel.Id);
         }
 
@@ -244,7 +301,7 @@ namespace MyProject.Web.Client.Views.Admins
         {
             logger.LogInformation("Delete user requested. UserId={UserId}, Account={Account}", myUserAdapterModel.Id, myUserAdapterModel.Account);
 
-            var ok = await ConfirmDialog.AskSoftDeleteRecordAsync(modalService);
+            var ok = await ConfirmDialog.AskSoftDeleteRecordAsync(modalService, myUserAdapterModel.Account);
 
             if (!ok)
             {
@@ -263,7 +320,8 @@ namespace MyProject.Web.Client.Views.Admins
 
             logger.LogInformation("User delete completed. UserId={UserId}", myUserAdapterModel.Id);
 
-            ViewNotification.Warning(notificationService, "刪除成功");
+            ViewNotification.Deleted(notificationService, $"已刪除「{myUserAdapterModel.Account}」",
+                DeleteUndo.For([myUserAdapterModel.Id], Api.RestoreAsync, () => ReloadAsync(), notificationService, logger));
 
             await ReloadAsync();
         }
@@ -279,6 +337,18 @@ namespace MyProject.Web.Client.Views.Admins
 
         /// <summary>鎖定中（伺服器依它的時區算好「鎖定至 HH:mm」帶來；瀏覽器的時區不一定相同）。</summary>
         bool IsLocked(MyUserAdapterModel record) => !string.IsNullOrEmpty(Row(record).LockedText);
+
+        /// <summary>
+        /// 收進「更多」的低頻動作（0.10.75 起，可用性報告 S4）：列上只留修改、複製、異動歷程。
+        /// 這一列不能做的不列出（規則與之前列上的按鈕相同，伺服器仍會再檢查）。
+        /// </summary>
+        IReadOnlyList<RowMoreAction> MoreActions(MyUserAdapterModel record) =>
+        [
+            new("解鎖", "lock_open", () => OnUnlockAsync(record), IsLocked(record)),
+            new("強制登出", "logout", () => OnForceLogoutAsync(record), CanForceLogout(record)),
+            new("重設兩步驟驗證", "phonelink_erase", () => OnResetTwoFactorAsync(record), CanResetTwoFactor(record)),
+            new("刪除", "delete", () => OnDeleteAsync(record), Row(record).CanDelete, Danger: true),
+        ];
 
         string LockedText(MyUserAdapterModel record) => Row(record).LockedText ?? string.Empty;
 
@@ -305,7 +375,7 @@ namespace MyProject.Web.Client.Views.Admins
                 }
                 else
                 {
-                    ViewNotification.Warning(notificationService, $"已{(enable ? "啟用" : "停用")}「{record.Account}」");
+                    ViewNotification.Success(notificationService, $"已{(enable ? "啟用" : "停用")}「{record.Account}」");
                 }
 
                 await ReloadAsync();
@@ -324,7 +394,7 @@ namespace MyProject.Web.Client.Views.Admins
         {
             try
             {
-                var ok = await ConfirmDialog.AskAsync(modalService, "強制登出", $"要讓「{record.Account}」所有已登入的瀏覽器與 API 都登出嗎？他需要重新登入。", "強制登出");
+                var ok = await ConfirmDialog.AskDestructiveAsync(modalService, "強制登出", $"要讓「{record.Account}」所有已登入的瀏覽器與 API 都登出嗎？他需要重新登入。", "強制登出");
                 if (!ok)
                 {
                     return;
@@ -338,7 +408,7 @@ namespace MyProject.Web.Client.Views.Admins
                 }
 
                 logger.LogInformation("User force logout requested from list. UserId={UserId}", record.Id);
-                ViewNotification.Warning(notificationService, $"已強制登出「{record.Account}」。");
+                ViewNotification.Success(notificationService, $"已強制登出「{record.Account}」。");
             }
             catch (Exception ex)
             {
@@ -354,7 +424,7 @@ namespace MyProject.Web.Client.Views.Admins
         {
             try
             {
-                var ok = await ConfirmDialog.AskAsync(modalService, "重設兩步驟驗證",
+                var ok = await ConfirmDialog.AskDestructiveAsync(modalService, "重設兩步驟驗證",
                     $"要清除「{record.Account}」的驗證器設定與備用碼嗎？對方所有已登入的地方都會登出，下次登入只需要密碼（若角色要求使用，會被帶去重新設定）。", "重設");
                 if (!ok)
                 {
@@ -368,7 +438,7 @@ namespace MyProject.Web.Client.Views.Admins
                     return;
                 }
 
-                ViewNotification.Warning(notificationService, $"已重設「{record.Account}」的兩步驟驗證。");
+                ViewNotification.Success(notificationService, $"已重設「{record.Account}」的兩步驟驗證。");
                 await ReloadAsync();
             }
             catch (Exception ex)
@@ -396,7 +466,7 @@ namespace MyProject.Web.Client.Views.Admins
                 else
                 {
                     logger.LogInformation("User unlocked from list. UserId={UserId}", record.Id);
-                    ViewNotification.Warning(notificationService, $"已解除「{record.Account}」的鎖定。");
+                    ViewNotification.Success(notificationService, $"已解除「{record.Account}」的鎖定。");
                 }
 
                 await ReloadAsync();
@@ -422,10 +492,10 @@ namespace MyProject.Web.Client.Views.Admins
                     return;
                 }
 
-                batchDeleting = true;
                 var outcome = await BatchDelete.RunAsync(items, x => x.Id.ToString(), x => x.Account,
-                    x => Api.DeleteAsync(x.Id), logger);
-                BatchDelete.Notify(notificationService, outcome);
+                    x => Api.DeleteAsync(x.Id), logger, batchDelete);
+                BatchDelete.Notify(notificationService, outcome,
+                    DeleteUndo.For(outcome.DeletedFrom(items).Select(x => x.Id).ToList(), Api.RestoreAsync, () => ReloadAsync(), notificationService, logger));
                 await ReloadAsync();
             }
             catch (Exception ex)
@@ -435,7 +505,37 @@ namespace MyProject.Web.Client.Views.Admins
             }
             finally
             {
-                batchDeleting = false;
+                batchDelete.Finish();
+            }
+        }
+
+        /// <summary>
+        /// 「還原選取」（0.10.71 起，可用性報告 S2）：已刪除清單逐筆呼叫還原 API，規則與稽核同單筆還原。
+        /// 清單與結果通知只列帳號：通知內文會寫進日誌，日誌不記姓名。
+        /// </summary>
+        async Task OnBatchRestoreAsync()
+        {
+            try
+            {
+                var items = selectedRows.ToList();
+                if (items.Count == 0 || !await BatchRestore.AskAsync(modalService, items.Select(x => x.Account).ToList()))
+                {
+                    return;
+                }
+
+                var outcome = await BatchRestore.RunAsync(items, x => x.Id.ToString(), x => x.Account,
+                    x => Api.RestoreAsync(x.Id), logger, batchDelete);
+                BatchRestore.Notify(notificationService, outcome);
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Unhandled exception while batch restoring users.");
+                ViewNotification.UnexpectedError(notificationService, "還原使用者時發生未預期的錯誤，請稍後再試或聯絡系統管理員。", ex);
+            }
+            finally
+            {
+                batchDelete.Finish();
             }
         }
 
@@ -467,7 +567,7 @@ namespace MyProject.Web.Client.Views.Admins
                 }
 
                 logger.LogInformation("User restore completed. UserId={UserId}", record.Id);
-                ViewNotification.Warning(notificationService, "還原成功");
+                ViewNotification.Success(notificationService, "還原成功");
                 await ReloadAsync();
             }
             catch (Exception ex)
@@ -481,11 +581,12 @@ namespace MyProject.Web.Client.Views.Admins
         {
             try
             {
-                var ok = await ConfirmDialog.AskDestructiveAsync(
+                var ok = await ConfirmDialog.AskIrreversibleAsync(
                     modalService,
                     "永久刪除",
                     $"永久刪除「{record.Account}」後無法復原，他的角色與團隊設定也會一併刪除。確定要永久刪除嗎？",
-                    "永久刪除");
+                    "永久刪除",
+                    record.Account);
                 if (!ok)
                 {
                     return;
@@ -500,7 +601,7 @@ namespace MyProject.Web.Client.Views.Admins
                 }
 
                 logger.LogInformation("User purge completed. UserId={UserId}", record.Id);
-                ViewNotification.Warning(notificationService, "已永久刪除");
+                ViewNotification.Success(notificationService, "已永久刪除");
                 await ReloadAsync();
             }
             catch (Exception ex)
@@ -512,7 +613,20 @@ namespace MyProject.Web.Client.Views.Admins
 
         async Task OnAddAsync(bool continueOnCapturedContext)
         {
+            if (Reachability.BlockIfUnreachable(notificationService))
+            {
+                return;
+            }
+
+            // 0.10.60 起先開窗（窗內顯示骨架），再讀選項（FormLoadGate）。
+            var load = formLoad.Begin();
+            modalTitle = "新增使用者";
+            modalVisible = true;
             await LoadFormOptionsAsync();
+            if (!formLoad.IsCurrent(load))
+            {
+                return;
+            }
 
             CurrentRecord = new();
             if (defaultRoleId is { } roleId)
@@ -525,14 +639,13 @@ namespace MyProject.Web.Client.Views.Admins
             }
 
             isNewRecordMode = true;
-            modalTitle = "新增使用者";
             // 新帳號的密碼是管理員設的，預設要求本人第一次登入時換掉（0.9.101 起）。
             CurrentRecord.MustChangePassword = true;
 
-            // ⚠️ 必須是開窗前的最後一步：預設角色已經塞完才拍快照。
+            // ⚠️ 必須是讀完前的最後一步：預設角色已經塞完才拍快照。
             dirtyTracker.Capture(CurrentRecord);
 
-            modalVisible = true;
+            formLoad.Complete(load);
             logger.LogDebug("Opened create modal for user.");
         }
 
@@ -561,6 +674,12 @@ namespace MyProject.Web.Client.Views.Admins
         /// </summary>
         private async Task<bool> SaveAsync()
         {
+            // 讀取中「儲存」已停用；萬一還是走到這裡（例如鍵盤），不存、窗留著。
+            if (formLoad.IsLoading || saveFeedback.IsSaving)
+            {
+                return false;
+            }
+
             if (LocalEditContext is not null && await LocalEditContext.ValidateAsync() == false) // .NET 11：Validate() 已過時，ValidateAsync 也會跑非同步驗證
             {
                 IEnumerable<string> allErrors = LocalEditContext.GetValidationMessages();
@@ -568,8 +687,9 @@ namespace MyProject.Web.Client.Views.Admins
                 foreach (var error in allErrors)
                 {
                     logger.LogInformation("User form validation failed. Error={Error}", error);
-                    ViewNotification.ValidationError(notificationService, error);
                 }
+
+                ViewNotification.ValidationErrors(notificationService, [.. allErrors]);
 
                 return false;
             }
@@ -606,9 +726,12 @@ namespace MyProject.Web.Client.Views.Admins
             }
 
             // 帳號重複、密碼原則、角色是否存在等規則由伺服器在存檔前檢查（任何一項不過就什麼都不存），訊息與 Server 版相同。
+            // 送出期間「儲存」轉圈、不能再按（FormSaveFeedback）。
+            int savedId = CurrentRecord.Id;
             if (isNewRecordMode)
             {
-                var actionResult = await Api.CreateAsync(UserDtoMapper.ToDto(CurrentRecord));
+                var (actionResult, created) = await saveFeedback.WhileSavingAsync(StateHasChanged, () => Api.CreateReturningAsync(UserDtoMapper.ToDto(CurrentRecord)));
+                savedId = created?.Id ?? 0;
                 if (!actionResult.Success)
                 {
                     // 0.9.92 之前這裡不看結果，失敗也顯示「新增成功」。
@@ -619,16 +742,25 @@ namespace MyProject.Web.Client.Views.Admins
                 }
 
                 logger.LogInformation("User create submitted. Account={Account}", CurrentRecord.Account);
-
-                ViewNotification.Warning(notificationService, "新增成功");
-
-                _ = messageService.SuccessAsync("新增成功");
             }
             else
             {
-                var updateResult = await Api.UpdateAsync(UserDtoMapper.ToDto(CurrentRecord));
+                var updateResult = await saveFeedback.WhileSavingAsync(StateHasChanged, () => Api.UpdateAsync(UserDtoMapper.ToDto(CurrentRecord)));
                 if (!updateResult.Success)
                 {
+                    // 別人在開窗後改過這一筆（0.10.68 起）：窗不關，問要不要載入最新資料，你改的欄位保留。
+                    if (StaleEditFlow.IsStale(updateResult))
+                    {
+                        if (await StaleEditFlow.ReloadAsync(modalService, notificationService, logger, updateResult.UserMessage(), CurrentRecord,
+                                async () => StaleLatest.From(await Api.GetAsync(CurrentRecord.Id), UserDtoMapper.ToModel),
+                                dirtyTracker.Rebase, FieldLabels) is { } merged)
+                        {
+                            CurrentRecord = merged;
+                        }
+
+                        return false;
+                    }
+
                     // 0.9.92 之前這裡不看結果，失敗也顯示「修改成功」；0.9.93 起的並行衝突訊息也走這裡，表單維持開啟。
                     logger.LogInformation("User update rejected. UserId={UserId}, Message={Message}", CurrentRecord.Id, updateResult.UserMessage());
                     ViewNotification.Error(notificationService, updateResult.UserMessage());
@@ -638,20 +770,23 @@ namespace MyProject.Web.Client.Views.Admins
 
                 logger.LogInformation("User update submitted. UserId={UserId}, Account={Account}", CurrentRecord.Id, CurrentRecord.Account);
 
-                ViewNotification.Warning(notificationService, "修改成功");
-
                 // 管理員改了自己的密碼、角色或管理員身分：自己的工作階段版本已換掉。0.10.8 起伺服器直接回這台的新 Token（舊的一串已撤銷），
                 // 存起來後整頁重新載入：選單、權限與右上角都換成新的身分（與 Server 版換發登入後回到本頁相同）。
                 if (updateResult.Data?.Tokens is { } renewedTokens)
                 {
+                    ViewNotification.Success(notificationService, "修改成功");
                     await Session.ApplyTokensAsync(renewedTokens);
                     NavigationManager.Refresh(forceReload: true);
                     return true;
                 }
             }
 
-            await ReloadAsync();
+            ViewNotification.Success(notificationService, isNewRecordMode ? "新增成功" : "修改成功");
             dirtyTracker.Clear();
+
+            // 存檔成功直接關窗，結果由右下角提示卡告知；清單在背景重讀（失敗時 ReloadAsync 自己會顯示錯誤），讀回來後剛存的那一列淡綠（0.10.62 起）。
+            _ = ReloadAsync();
+            _ = saveFeedback.HighlightAsync(savedId, () => InvokeAsync(StateHasChanged));
 
             return true;
         }
@@ -699,6 +834,14 @@ namespace MyProject.Web.Client.Views.Admins
         private async Task OnModalCancelHandleAsync(MouseEventArgs args)
         {
             modalVisible = true;
+            if (formLoad.IsLoading)
+            {
+                // 讀取中關窗：還沒有任何輸入，不必問；之後回來的資料丟掉（0.10.60 起）。
+                formLoad.Cancel();
+                modalVisible = false;
+                return;
+            }
+
             modalVisible = await FormModalFlow.ConfirmCloseAsync(modalService, dirtyTracker.IsDirty(CurrentRecord));
 
             if (modalVisible == false)
@@ -706,6 +849,20 @@ namespace MyProject.Web.Client.Views.Admins
                 dirtyTracker.Clear();
                 logger.LogDebug("User modal cancelled. UserId={UserId}", CurrentRecord.Id);
             }
+        }
+
+        /// <summary>換頁前使用者選了「放棄變更」（UnsavedChangesGuard，0.10.68 起）：關窗、清掉快照。</summary>
+        private void DiscardForNavigation()
+        {
+            modalVisible = false;
+            dirtyTracker.Clear();
+        }
+
+        /// <summary>同上，複製使用者的視窗。</summary>
+        private void DiscardCopyForNavigation()
+        {
+            copyModalVisible = false;
+            copyDirtyTracker.Clear();
         }
 
         public void OnEditContestChanged(EditContext context)
@@ -758,12 +915,28 @@ namespace MyProject.Web.Client.Views.Admins
         /// </summary>
         async Task OnCopyAsync(MyUserAdapterModel source)
         {
+            if (Reachability.BlockIfUnreachable(notificationService))
+            {
+                return;
+            }
+
             try
             {
+                // 0.10.60 起先開窗（窗內顯示骨架），再讀選項與範本（FormLoadGate）。
+                var load = copyLoad.Begin();
+                copyModalTitle = $"複製使用者（來源：{source.Account} {source.Name}）";
+                copyModalVisible = true;
                 await LoadFormOptionsAsync();
                 var copy = await Api.CopyDraftAsync(source.Id);
+                if (!copyLoad.IsCurrent(load))
+                {
+                    return;
+                }
+
                 if (!copy.Success || copy.Data is null)
                 {
+                    copyLoad.Cancel();
+                    copyModalVisible = false;
                     ViewNotification.Caution(notificationService, "這位使用者不能當作複製範本，或已不存在，請重新整理後再試。");
                     return;
                 }
@@ -771,17 +944,18 @@ namespace MyProject.Web.Client.Views.Admins
                 copyRecord = UserDtoMapper.ToModel(copy.Data.Draft);
                 copySkippedTeams = copy.Data.SkippedTeamNames;
                 copySourceAccount = source.Account;
-                copyModalTitle = $"複製使用者（來源：{source.Account} {source.Name}）";
                 copyPasswordVisible = false;
 
-                // ⚠️ 必須是開窗前的最後一步：範本內容不算使用者的變更。
+                // ⚠️ 必須是讀完前的最後一步：範本內容不算使用者的變更。
                 copyDirtyTracker.Capture(copyRecord);
 
-                copyModalVisible = true;
+                copyLoad.Complete(load);
                 logger.LogDebug("Opened copy modal for user. SourceUserId={SourceUserId}, SourceAccount={SourceAccount}", source.Id, source.Account);
             }
             catch (Exception ex)
             {
+                copyLoad.Cancel();
+                copyModalVisible = false;
                 logger.LogError(ex, "Unhandled exception while opening user copy modal.");
                 ViewNotification.UnexpectedError(notificationService, "開啟複製視窗時發生未預期的錯誤，請稍後再試或聯絡系統管理員。", ex);
             }
@@ -818,13 +992,19 @@ namespace MyProject.Web.Client.Views.Admins
         /// </summary>
         private async Task<bool> SaveCopyAsync()
         {
+            if (copyLoad.IsLoading || saveFeedback.IsSaving)
+            {
+                return false;
+            }
+
             if (copyEditContext is not null && await copyEditContext.ValidateAsync() == false) // .NET 11：Validate() 已過時，ValidateAsync 也會跑非同步驗證
             {
                 foreach (var error in copyEditContext.GetValidationMessages())
                 {
                     logger.LogInformation("User copy form validation failed. Error={Error}", error);
-                    ViewNotification.ValidationError(notificationService, error);
                 }
+
+                ViewNotification.ValidationErrors(notificationService, [.. copyEditContext.GetValidationMessages()]);
 
                 return false;
             }
@@ -871,7 +1051,7 @@ namespace MyProject.Web.Client.Views.Admins
             // 帳號重複、密碼原則等規則由伺服器在建立前檢查，訊息與 Server 版相同。
             var copyDto = UserDtoMapper.ToDto(copyRecord);
             copyDto.CopiedFromAccount = copySourceAccount;
-            var actionResult = await Api.CreateAsync(copyDto);
+            var actionResult = await saveFeedback.WhileSavingAsync(StateHasChanged, () => Api.CreateAsync(copyDto)); // 「建立」轉圈、不能再按（0.10.65 起）
             if (!actionResult.Success)
             {
                 logger.LogInformation("User copy rejected. Account={Account}, Message={Message}", copyRecord.Account, actionResult.Message);
@@ -882,7 +1062,7 @@ namespace MyProject.Web.Client.Views.Admins
             }
 
             logger.LogInformation("User created by copy. Account={Account}, SourceAccount={SourceAccount}", copyRecord.Account, copySourceAccount);
-            ViewNotification.Warning(notificationService, "新增成功");
+            ViewNotification.Success(notificationService, "新增成功");
 
             // 給系統根網址就好：未登入的人打開首頁，開場畫面會自動導到登入頁（0.9.128 起）。
             copyResultText = $"登入網址：{NavigationManager.BaseUri}{Environment.NewLine}帳號：{copyRecord.Account}{Environment.NewLine}密碼：{copyRecord.Password}"
@@ -899,6 +1079,13 @@ namespace MyProject.Web.Client.Views.Admins
         private async Task OnCopyModalCancelHandleAsync(MouseEventArgs args)
         {
             copyModalVisible = true;
+            if (copyLoad.IsLoading)
+            {
+                copyLoad.Cancel();
+                copyModalVisible = false;
+                return;
+            }
+
             copyModalVisible = await FormModalFlow.ConfirmCloseAsync(modalService, copyDirtyTracker.IsDirty(copyRecord));
 
             if (copyModalVisible == false)

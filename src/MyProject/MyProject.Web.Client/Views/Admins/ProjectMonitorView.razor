@@ -46,7 +46,7 @@ else
             </div>
             <div class="project-monitor-header-actions">
                 <a class="project-monitor-setup-link" href="/project-setup">專案監控設定</a>
-                <p class="project-monitor-checked-at">偵測時間 <strong>@dto.DetectedAtLocal.ToString("HH:mm:ss")</strong></p>
+                <p class="project-monitor-checked-at">偵測時間 <strong>@dto.DetectedAtLocal.ToString(DisplayFormats.Time)</strong></p>
                 <Button Type="@ButtonType.Primary" Icon="refresh" Class="project-monitor-refresh" Loading="@isDetecting" OnClick="DetectAsync">
                     重新偵測
                 </Button>

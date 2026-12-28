@@ -5,9 +5,7 @@
 }
 else if (string.IsNullOrEmpty(RoleMessage) == false)
 {
-    <div class="alert alert-danger" role="alert">
-        @RoleMessage
-    </div>
+    <AccessDeniedNotice />
 }
 else
 {
@@ -24,8 +22,13 @@ else
                                    OnClick="@(async () => await OnRefreshAsync())" />
                 @if (!showDeleted)
                 {
-                    <BatchDeleteButton Count="@selectedRows.Count()" Busy="@batchDeleting"
+                    <BatchDeleteButton Count="@selectedRows.Count()" Progress="@batchDelete"
                                        OnClick="@(async () => await OnBatchDeleteAsync())" />
+                }
+                else
+                {
+                    <BatchDeleteButton Restore="true" Count="@selectedRows.Count()" Progress="@batchDelete"
+                                       OnClick="@(async () => await OnBatchRestoreAsync())" />
                 }
                 @* 0.9.95 起刪除為軟刪除：切換到已刪除的資料，可還原或永久刪除（本頁只有管理員能進）。 *@
                 <ToolbarIconButton Title="@(showDeleted ? "返回清單" : "顯示已刪除")"
@@ -46,30 +49,29 @@ else
         <div class="view-table-wrap">
             <Table @ref="table"
             TItem="RoleViewAdapterModel"
-            ScrollX="840"
+            ScrollX="720"
             Class="role-view-table"
             RemoteDataSource="true"
             DataSource="@roleViewAdapterModels"
+            RowClassName="SavedRowClass"
+            EmptyTemplate="@LoadingPlaceholders.TableFirstLoad(hasLoaded)"
             OnChange=OnTableChange
             @bind-PageIndex="_pageIndex"
             @bind-PageSize="_pageSize"
             @bind-Total=_total
             @bind-SelectedRows="selectedRows">
                 @*
-                    0.9.132 起：勾選後可「刪除選取」；已刪除的資料不可勾選。
+                    0.9.132 起：勾選後可「刪除選取」；0.10.71 起已刪除的資料勾選後可「還原選取」（勾選欄一直都在，切換時不增減欄位）。
                     預設角色一律不能刪，直接反灰；「仍是某人的主要角色」要查資料庫，交給刪除時的規則擋下並列出原因。
                 *@
-                @if (!showDeleted)
-                {
-                    <Selection Width="50" Disabled="@(context.Name == MagicObjectHelper.預設角色)" />
-                }
-                <Column TData="string" DataIndex="@nameof(RoleViewAdapterModel.Name)" Title="名稱" Width="200" Ellipsis Sortable DefaultSortOrder="SortDirection.Ascending" />
-                @* 0.10.4 起（WASM）：時間格式明確指定為伺服器那一套（ClientCulture.DateTimeFormat），否則瀏覽器內建的 zh-TW 會顯示成「上午9:00:00」。 *@
-                <Column TData="DateTime" DataIndex="@nameof(RoleViewAdapterModel.CreateAt)" Title="建立時間" Width="210" Sortable Format="@ClientCulture.DateTimeFormat" />
-                <Column TData="DateTime" DataIndex="@nameof(RoleViewAdapterModel.UpdateAt)" Title="更新時間" Width="210" Sortable Format="@ClientCulture.DateTimeFormat" />
+                <Selection Width="50" Disabled="@(context.Name == MagicObjectHelper.預設角色)" />
+                <Column TData="string" DataIndex="@nameof(RoleViewAdapterModel.Name)" Title="名稱" Width="200" Ellipsis Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(RoleViewAdapterModel.Name), DefaultSort)" />
+                @* 時間格式一律用 DisplayFormats（全站橫線 ISO、24 小時制），不依賴瀏覽器的語系。 *@
+                <Column TData="DateTime" DataIndex="@nameof(RoleViewAdapterModel.CreateAt)" Title="建立時間" Width="150" Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(RoleViewAdapterModel.CreateAt), DefaultSort)" Format="@DisplayFormats.DateTime" />
+                <Column TData="DateTime" DataIndex="@nameof(RoleViewAdapterModel.UpdateAt)" Title="更新時間" Width="150" Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(RoleViewAdapterModel.UpdateAt), DefaultSort)" Format="@DisplayFormats.DateTime" />
                 @if (showDeleted)
                 {
-                    <Column TData="DateTime?" DataIndex="@nameof(RoleViewAdapterModel.DeletedAt)" Title="刪除時間" Width="210" Format="@ClientCulture.DateTimeFormat" />
+                    <Column TData="DateTime?" DataIndex="@nameof(RoleViewAdapterModel.DeletedAt)" Title="刪除時間" Width="150" Format="@DisplayFormats.DateTime" />
                     <Column TData="string" DataIndex="@nameof(RoleViewAdapterModel.DeletedBy)" Title="刪除者" Width="120" Ellipsis />
                 }
                 <ActionColumn Fixed="ColumnFixPlacement.Right" Title="操作" Width="170">
@@ -114,107 +116,114 @@ else
         大量資料輸入對話窗，規範見 docs/architecture/對話窗 UI 設計規範.md。
         ⚠️ EditForm 上絕不可掛鍵盤事件（§6.3，ModalKeyboardConventionTests 守門）。
     *@
-    <Modal Title="@modalTitle"
+    @* 換頁攔截（0.10.68 起）：視窗開著而且有未儲存的變更時，返回鍵、側邊選單先問；關分頁出瀏覽器提示。 *@
+    <UnsavedChangesGuard IsDirty="@(() => modalVisible && !formLoad.IsLoading && dirtyTracker.IsDirty(CurrentRecord))" OnDiscard="DiscardForNavigation" />
+
+    <Modal TitleTemplate="@DialogHelpButton.Title(modalTitle, "新增／修改角色視窗")"
            Class="form-modal"
            @bind-Visible="@modalVisible"
            Keyboard="true"
            MaskClosable="false"
            OkText="@("儲存")"
+           OkButtonProps="@(new ButtonProps { Disabled = formLoad.IsLoading })"
+           ConfirmLoading="@saveFeedback.IsSaving"
            CancelText="@("取消")"
            OnOk="OnModalOKHandleAsync"
            OnCancel="OnModalCancelHandleAsync">
-        <EditForm Model="@CurrentRecord" Context="editContext">
-            <DataAnnotationsValidator />
-            <ValidationSummary />
-            <InputWatcher EditContextActionChanged="OnEditContestChanged" />
+        <FormLoading Loading="@formLoad.IsLoading">
+            <EditForm Model="@CurrentRecord" Context="editContext">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+                <InputWatcher EditContextActionChanged="OnEditContestChanged" />
 
-            <AntDesign.Form TModel="RoleViewAdapterModel" Model="@CurrentRecord" Layout="FormLayout.Vertical" Context="formContext">
+                <AntDesign.Form TModel="RoleViewAdapterModel" Model="@CurrentRecord" Layout="FormLayout.Vertical" Context="formContext">
 
-                <FormSection Title="角色資料">
-                    <FormItem Label="名稱" Required>
-                        <Input @bind-Value="CurrentRecord.Name" Placeholder="請輸入名稱" />
-                        <ValidationMessage For="() => CurrentRecord.Name" />
-                    </FormItem>
+                    <FormSection Title="角色資料">
+                        <FormItem Label="名稱" Required>
+                            <Input @bind-Value="CurrentRecord.Name" Placeholder="請輸入名稱" />
+                            <ValidationMessage For="() => CurrentRecord.Name" />
+                        </FormItem>
 
-                    @* 多選：選項一多就換行，半欄寬度會讓它一直長高、把右邊欄位擠歪。 *@
-                    <FormItem Label="預設團隊" Class="form-field-full">
-                        <Select TItem="string" TItemValue="string" Mode="SelectMode.Multiple"
-                                Values="CurrentRecord.DefaultTeams" OnSelectedItemsChanged="OnRoleTeamsChanged"
-                                Placeholder="選擇此角色可瀏覽的團隊（不設定表示僅能看到無團隊的公開紀錄）"
-                                AllowClear EnableSearch Style="width: 100%;">
-                            @foreach (var t in availableTeams)
-                            {
-                                <SelectOption TItemValue="string" TItem="string" Value="@t" Label="@t">@t</SelectOption>
-                            }
-                        </Select>
-                    </FormItem>
+                        @* 多選：選項一多就換行，半欄寬度會讓它一直長高、把右邊欄位擠歪。 *@
+                        <FormItem Label="預設團隊" Class="form-field-full">
+                            <Select TItem="string" TItemValue="string" Mode="SelectMode.Multiple"
+                                    Values="CurrentRecord.DefaultTeams" OnSelectedItemsChanged="OnRoleTeamsChanged"
+                                    Placeholder="選擇此角色可瀏覽的團隊（不設定表示僅能看到無團隊的公開紀錄）"
+                                    AllowClear EnableSearch Style="width: 100%;">
+                                @foreach (var t in availableTeams)
+                                {
+                                    <SelectOption TItemValue="string" TItem="string" Value="@t" Label="@t">@t</SelectOption>
+                                }
+                            </Select>
+                        </FormItem>
 
-                    <FormItem Class="form-field-full">
-                        <Checkbox Checked="@CurrentRecord.RequireTwoFactor" CheckedChanged="@(value => CurrentRecord.RequireTwoFactor = value)">需要兩步驟驗證（有這個角色的人，設定完成前無法使用其他頁面）</Checkbox>
-                    </FormItem>
-                </FormSection>
+                        <FormItem Class="form-field-full">
+                            <Checkbox Checked="@CurrentRecord.RequireTwoFactor" CheckedChanged="@(value => CurrentRecord.RequireTwoFactor = value)">需要兩步驟驗證（有這個角色的人，設定完成前無法使用其他頁面）</Checkbox>
+                        </FormItem>
+                    </FormSection>
 
-                @*
-                    權限矩陣本身就是二維排列，再塞進半欄會變成三層巢狀 —— 整個區塊走單欄。
-                    0.9.139 起：每個頁面一張卡片、固定兩欄（窄螢幕單欄）；群組可摺疊，開窗時只展開有勾選的群組。
-                *@
-                <FormSection Title="權限設定" Hint="勾選「全部」等於該資源的所有動作" SingleColumn="true">
-                    <FormItem>
-                            @foreach (var group in CurrentRecord.RolePermission.Groups)
-                            {
-                                var hasChildren = group.Permissions.Count > 0;
-                                var expanded = hasChildren && expandedGroups.Contains(group);
-                                <div class="role-permission-group">
-                                    <div class="role-permission-group-header">
-                                        @if (hasChildren)
-                                        {
-                                            <button type="button" class="role-permission-toggle"
-                                                    aria-expanded="@(expanded ? "true" : "false")"
-                                                    title="@(expanded ? "收合" : "展開")"
-                                                    @onclick="@(() => ToggleGroup(group))">
-                                                <MaterialIcon Theme="@MaterialIcon.Themes.Outlined"
-                                                              Kind="@(expanded ? "expand_more" : "chevron_right")" />
-                                            </button>
-                                        }
-                                        else
-                                        {
-                                            <span class="role-permission-toggle-spacer"></span>
-                                        }
-                                        <Checkbox Checked="@group.Enable" CheckedChanged="@(value => OnPermissionGroupChanged(group, value))">
-                                            @group.Name
-                                        </Checkbox>
-                                    </div>
-
-                                    @if (expanded)
-                                    {
-                                        <div class="role-permission-cards">
-                                            @foreach (var role in group.Permissions)
+                    @*
+                        權限矩陣本身就是二維排列，再塞進半欄會變成三層巢狀 —— 整個區塊走單欄。
+                        0.9.139 起：每個頁面一張卡片、固定兩欄（窄螢幕單欄）；群組可摺疊，開窗時只展開有勾選的群組。
+                    *@
+                    <FormSection Title="權限設定" Hint="勾選「全部」等於該資源的所有動作" SingleColumn="true">
+                        <FormItem>
+                                @foreach (var group in CurrentRecord.RolePermission.Groups)
+                                {
+                                    var hasChildren = group.Permissions.Count > 0;
+                                    var expanded = hasChildren && expandedGroups.Contains(group);
+                                    <div class="role-permission-group">
+                                        <div class="role-permission-group-header">
+                                            @if (hasChildren)
                                             {
-                                                <div class="role-permission-card">
-                                                    <Checkbox Checked="@role.Enable" CheckedChanged="@(value => OnPermissionItemChanged(group, role, value))">
-                                                        @role.Name（全部）
-                                                    </Checkbox>
-                                                    @* 勾了「（全部）」時四個動作反灰並顯示打勾（只是顯示，個別勾選的資料不動）。 *@
-                                                    <div class="role-permission-actions">
-                                                        @foreach (var action in PermissionActionItems)
-                                                        {
-                                                            <Checkbox Disabled="@role.Enable"
-                                                                      Checked="@RolePermissionMatrix.IsActionShownChecked(role, action.Key)"
-                                                                      CheckedChanged="@(value => OnPermissionActionChanged(group, role, action.Key, value))">
-                                                                @action.Label
-                                                            </Checkbox>
-                                                        }
-                                                    </div>
-                                                </div>
+                                                <button type="button" class="role-permission-toggle"
+                                                        aria-expanded="@(expanded ? "true" : "false")"
+                                                        title="@(expanded ? "收合" : "展開")"
+                                                        @onclick="@(() => ToggleGroup(group))">
+                                                    <MaterialIcon Theme="@MaterialIcon.Themes.Outlined"
+                                                                  Kind="@(expanded ? "expand_more" : "chevron_right")" />
+                                                </button>
                                             }
+                                            else
+                                            {
+                                                <span class="role-permission-toggle-spacer"></span>
+                                            }
+                                            <Checkbox Checked="@group.Enable" CheckedChanged="@(value => OnPermissionGroupChanged(group, value))">
+                                                @group.Name
+                                            </Checkbox>
                                         </div>
-                                    }
-                                </div>
-                            }
-                    </FormItem>
-                </FormSection>
-            </AntDesign.Form>
-        </EditForm>
+
+                                        @if (expanded)
+                                        {
+                                            <div class="role-permission-cards">
+                                                @foreach (var role in group.Permissions)
+                                                {
+                                                    <div class="role-permission-card">
+                                                        <Checkbox Checked="@role.Enable" CheckedChanged="@(value => OnPermissionItemChanged(group, role, value))">
+                                                            @role.Name（全部）
+                                                        </Checkbox>
+                                                        @* 勾了「（全部）」時四個動作反灰並顯示打勾（只是顯示，個別勾選的資料不動）。 *@
+                                                        <div class="role-permission-actions">
+                                                            @foreach (var action in PermissionActionItems)
+                                                            {
+                                                                <Checkbox Disabled="@role.Enable"
+                                                                          Checked="@RolePermissionMatrix.IsActionShownChecked(role, action.Key)"
+                                                                          CheckedChanged="@(value => OnPermissionActionChanged(group, role, action.Key, value))">
+                                                                    @action.Label
+                                                                </Checkbox>
+                                                            }
+                                                        </div>
+                                                    </div>
+                                                }
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                        </FormItem>
+                    </FormSection>
+                </AntDesign.Form>
+            </EditForm>
+        </FormLoading>
     </Modal>
 
     @* 異動歷程（0.9.173 起）：只有管理員看得到按鈕，一頁一個對話窗。 *@

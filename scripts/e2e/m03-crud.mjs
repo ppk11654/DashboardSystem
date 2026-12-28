@@ -1,7 +1,7 @@
 // WASM 遷移 M3（0.10.2）的實機情境：分類、團隊頁在 WebAssembly 執行，資料走 Web API（與畫面共用同一個服務）。
 // 完整新增修改刪除、重名、兩個分頁同時修改、團隊範圍、唯讀角色（看不到按鈕、API 回 403）、匯出 Excel、
 // 切換啟用、還原與永久刪除、批次刪除（先下屬後上層）、團隊改名同步分類、資料保留頁的「前往」、異動歷程、
-// 沒有權限開頁的稽核、Server／WASM 頁面互相切換，最後跑全部路由的煙霧測試。
+// 沒有權限開頁的稽核、側邊選單換頁（0.10.8 起全部頁面都在 WASM），最後跑全部路由的煙霧測試。
 // 用法見同資料夾的 README.md。結果寫到 E2E_OUT_DIR/m03-results.json 與 smoke-results.json。
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,7 +9,7 @@ import {
   apiAsPageUser, createRecorder, createScopedUser, isWasmPage, launchBrowser, login, newContext, outDir, query, screenshot,
 } from './common.mjs';
 import {
-  addRecord, clickRowAction, clickToolbar, closeForm, closeToasts, confirm, deleteRecord, editRecord, formField, openList,
+  addRecord, clickRowAction, clickToolbar, closeForm, closeToasts, confirm, deleteRecord, editRecord, ERROR_NOTICE, formField, openList,
   purgeRecord, restoreRecord, rowTexts, submitForm, waitForToast, watchErrors,
 } from './crud-ui.mjs';
 import { readerAccount, readerPassword, seedFixedData } from './m03-views.mjs';
@@ -17,7 +17,8 @@ import { runSmoke } from './smoke-routes.mjs';
 
 const recorder = createRecorder('m03-results.json');
 const smoke = createRecorder('smoke-results.json');
-const conflictMessage = '這筆資料在你編輯期間已被其他人修改或刪除。請關閉視窗、重新開啟後再編輯。';
+// 版本衝突時不再只跳錯誤通知，改跳這個確認窗（0.10.68 起，可用性報告 P2）。
+const staleTitle = '別人剛改過這筆資料';
 
 seedFixedData();
 const allCategoryKeys = ['分類清單:view', '分類清單:create', '分類清單:edit', '分類清單:delete'];
@@ -62,12 +63,13 @@ try {
 
   // C2：重名（不分大小寫、前後空白）被擋。
   await addRecord(page, { 名稱: ' e2e 硬體 ' }, { expect: '分類名稱已存在' }).catch(() => null);
-  const duplicateToast = await page.locator('.ant-notification-notice', { hasText: '分類名稱已存在' }).count();
+  const duplicateToast = await page.locator(ERROR_NOTICE, { hasText: '分類名稱已存在' }).count();
   await closeForm(page);
   await closeToasts(page);
   recorder.add('C2', '分類重名被擋', duplicateToast > 0, duplicateToast > 0 ? '顯示「分類名稱已存在，無法新增。」' : '沒有擋下');
 
-  // C3：兩個分頁同時修改同一筆：後存的得到版本衝突訊息，先存的內容保留。
+  // C3：兩個分頁同時修改同一筆：後存的跳「別人剛改過這筆資料」、先存的內容保留；
+  //     「載入最新資料」後兩邊都改的「描述」保留自己的值並提示，再存一次才寫入（0.10.68 起）。
   const pageB = await ctx.newPage();
   await openList(pageB, '/categories');
   await clickRowAction(page, 'E2E 軟體', '修改');
@@ -84,13 +86,29 @@ try {
   await submitForm(pageB);
   await confirm(pageB, '儲存');
   await confirmIfTeam(pageB);
-  const conflictShown = await waitForToast(pageB, '已被其他人修改').then(() => true, () => false);
+  const conflictShown = await pageB.locator('.ant-modal-confirm', { hasText: staleTitle }).waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false);
   await screenshot(pageB, 'm03-c3-版本衝突');
   const savedDescription = query("SELECT Description FROM Category WHERE Name = 'E2E 軟體'")[0].Description;
+  let bothNoticed = false;
+  let keptMine = '';
+  let resaved = '';
+  if (conflictShown) {
+    await confirm(pageB, '載入最新資料');
+    bothNoticed = await waitForToast(pageB, '「描述」對方也改過').then(() => true, () => false);
+    keptMine = await formField(pageB, '描述').inputValue();
+    await closeToasts(pageB);
+    await submitForm(pageB);
+    await confirm(pageB, '儲存');
+    await confirmIfTeam(pageB);
+    await waitForToast(pageB, '修改成功').catch(() => null);
+    resaved = query("SELECT Description FROM Category WHERE Name = 'E2E 軟體'")[0].Description;
+  }
+
   await pageB.close();
   await closeToasts(page);
-  recorder.add('C3', '兩個分頁同時修改：後存的得到衝突訊息', conflictShown && savedDescription === `分頁 A 先存 ${stamp}`,
-    `分頁 B 顯示「${conflictMessage.slice(0, 18)}…」=${conflictShown}；資料庫描述「${savedDescription}」`);
+  recorder.add('C3', '兩個分頁同時修改：後存的跳「別人剛改過」，載入最新後保留自己的修改再存',
+    conflictShown && savedDescription === `分頁 A 先存 ${stamp}` && bothNoticed && keptMine === `分頁 B 後存 ${stamp}` && resaved === keptMine,
+    `分頁 B 跳「${staleTitle}」=${conflictShown}；當下資料庫描述「${savedDescription}」；載入最新後提示兩邊都改=${bothNoticed}、欄位「${keptMine}」；再存後資料庫「${resaved}」`);
 
   // C4：匯出 Excel（下載檔是 xlsx）。
   const [download] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }), clickToolbar(page, '匯出 Excel')]);
@@ -135,13 +153,28 @@ try {
   await closeToasts(page);
   recorder.add('C6', '團隊批次刪除（先下屬後上層）', batchToast && remainingBatch === 0, `通知「已刪除 2 筆」=${batchToast}；未刪除的剩 ${remainingBatch} 筆`);
 
-  // 依目前的名稱在「業務部」「業務處」之間切換，同一個資料庫可以重跑。
+  // 改名後再改回「E2E 業務部」（2026/12/13 起）：跑完資料庫維持原名，同一個資料庫可以重跑，m04 等腳本要的團隊名稱也還在。
+  // 上一輪中途失敗、名稱停在「E2E 業務處」時，這一輪改回「E2E 業務部」就好。
+  const original = 'E2E 業務部';
   const salesName = query("SELECT Name FROM Team WHERE Code = 'SALES'")[0].Name;
-  const renamed = salesName === 'E2E 業務部' ? 'E2E 業務處' : 'E2E 業務部';
+  const renamed = salesName === original ? 'E2E 業務處' : original;
+  const marketingRow = async () => {
+    await openList(page, '/categories');
+    return (await rowTexts(page)).find((x) => x.includes('E2E 行銷')) ?? '';
+  };
   await editRecord(page, salesName, { 名稱: renamed });
-  await openList(page, '/categories');
-  const marketing = (await rowTexts(page)).find((x) => x.includes('E2E 行銷')) ?? '';
-  recorder.add('C7', '團隊改名同步分類的適用團隊', marketing.includes(renamed), `「${salesName}」改名為「${renamed}」後，「E2E 行銷」的適用團隊：${marketing.includes(renamed) ? renamed : marketing}`);
+  const afterRename = await marketingRow();
+  let afterRestore = afterRename;
+  if (renamed !== original) {
+    await openList(page, '/teams');
+    await editRecord(page, renamed, { 名稱: original });
+    afterRestore = await marketingRow();
+  }
+
+  const finalName = query("SELECT Name FROM Team WHERE Code = 'SALES'")[0].Name;
+  recorder.add('C7', '團隊改名同步分類的適用團隊',
+    afterRename.includes(renamed) && afterRestore.includes(original) && finalName === original,
+    `「${salesName}」改名為「${renamed}」後，「E2E 行銷」的適用團隊：${afterRename.includes(renamed) ? renamed : afterRename}；改回「${original}」後：${afterRestore.includes(original) ? original : afterRestore}；資料庫現在是「${finalName}」`);
 
   // C8：資料保留頁的「前往」帶 ?deleted=1：一進來就是已刪除的清單。
   await page.goto('/data-retention');
@@ -202,8 +235,8 @@ try {
   const no = await noCtx.newPage();
   await login(no, { account: 'e2e-noperm', password: 'NoPerm!E2e2026' });
   await no.goto('/categories');
-  await no.locator('.alert-danger').waitFor({ timeout: 60000 });
-  const deniedText = await no.locator('.alert-danger').innerText();
+  await no.locator('.status-card:has(.access-denied-reason)').waitFor({ timeout: 60000 });
+  const deniedText = await no.locator('.status-card:has(.access-denied-reason)').innerText();
   await no.waitForTimeout(1500);
   const deniedAudit = query(`SELECT COUNT(*) AS n FROM AuditLog WHERE Action = 'Permission.Denied' AND TargetId = '/categories' AND Detail = 'via=WASM' AND OccurredAt >= ?`, startedAt)[0].n;
   await screenshot(no, 'm03-c13-沒有權限');

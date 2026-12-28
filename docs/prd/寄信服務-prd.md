@@ -1,10 +1,10 @@
 ﻿# 寄信服務 PRD
 
-- 文件版本：1.15
+- 文件版本：1.17
 - 文件狀態：已實作
-- 現行系統版本：0.10.40
+- 現行系統版本：0.10.80
 - 首次實作版本：0.9.59
-- 最後核對日期：2026/11/20
+- 最後核對日期：2026/12/20
 
 ## 一、目標與範圍
 
@@ -15,7 +15,7 @@
   背景佇列 `IEmailQueue`、系統健康監控的「寄信服務」檢查項與「寄信測試」區塊、Production 啟動安全檢查。
 - **使用者**：忘記密碼／重設密碼（0.9.60 起）是第一個使用 `IEmailQueue` 的功能，流程見 [登入與帳號流程](登入與帳號流程-prd.md)。
 - **非範圍**：
-  信件範本管理介面、寄送紀錄查詢、退信處理、重試與持久化佇列（附件 0.10.40 起支援，見 §4.3）。
+  信件範本管理介面、退信處理（寄信紀錄頁與暫時性失敗重試、存進資料庫的佇列 0.9.167 起已有，見 §七；附件 0.10.40 起支援，見 §4.3）。
 
 ## 二、使用者與入口
 
@@ -28,6 +28,8 @@
 > 用 Gmail 帳號寄信的逐步設定（應用程式密碼、`EmailSettings` 各值從哪裡取得、驗證與疑難排解）見 [Gmail 寄信設定指南](../operations/Gmail寄信設定指南.md)（0.9.84 起）。
 
 ## 三、畫面與欄位
+
+> **回到這頁時條件還在**（0.10.71 起，可用性報告 S2）：按「查詢」、換頁或排序後，寄信紀錄頁（`/email-logs`）的時間區間、狀態、種類、關鍵字與頁碼寫進網址並在這次登入記住（`ListQueryNavigator`），從選單回來是同一份查詢，網址可加書籤或分享；登出或重新登入後清空。文字篩選框按 Enter 就查詢。各頁的鍵見[畫面與欄位字典 0.13](../guides/畫面與欄位字典.md)。
 
 本能力沒有自己的頁面，畫面在 [系統健康監控](系統健康監控-prd.md)：
 
@@ -129,7 +131,7 @@
 - 崩潰（不是正常關機）時，記憶體交接區裡還沒存進資料庫的那幾毫秒的信會遺失；正常關機時會先存進資料庫。
 - 系統健康監控的測試信直接寄出（`EmailTestService` → `IEmailSender`），不經佇列、不記寄信紀錄。
 - 不支援 CC／BCC、多收件者（附件 0.10.40 起支援，上限 8 MB，見 §4.3）。
-- 套件相依：0.9.126～0.9.163 曾由 `MyProject.Web` 直接參考修補版 `System.Security.Cryptography.Pkcs` 10.0.13，覆蓋 `MimeKit` 遞移帶入的弱點版；0.9.164 升到 `MailKit` 4.18.2（`MimeKit` 改相依 10.0.13）後已移除，見 [CI-CD 與品質檢查 §4.3](../operations/CI-CD與品質檢查.md)。
+- 套件相依：0.9.126～0.9.163 曾由 `MyProject.Web` 直接參考修補版 `System.Security.Cryptography.Pkcs` 10.0.13，覆蓋 `MimeKit` 遞移帶入的弱點版；0.9.164 升到 `MailKit` 4.18.2（`MimeKit` 改相依 10.0.13）後已移除，見 [CI-CD 與品質檢查 §4.3](../operations/CI-CD與品質檢查.md)。0.10.80 起 `MailKit` 5.1.1（改相依 `MimeKit.Core`，不再帶入 BouncyCastle）：`SmtpClient.SendAsync` 是擴充方法（`using MailKit;`）；收件位址沒有網域（例如 `admin`）時 MailKit 丟 `ParseException`、`EmailFailureClassifier` 判定不重試——網站的使用者資料、寄信設定與測試信都先經 `MailAddress.TryCreate` 檢查，這種位址存不進去。寄信情境、重試判定與實際寄出的信件內容與 4.18.2 相同，見 [套件升級測試報告 A.5](../migration/測試報告/套件升級-SQLite3.55與MailKit5.md)。
 
 **規劃中需求**
 
@@ -147,7 +149,7 @@
 - `NotificationTests`（0.10.40 起）：`NotificationEmailOptions` 傳到 `INotificationMailer`；寄信器套用種類、附件與只加在信件的附註。
 - `SystemReportPdfBuilderTests`（0.10.40 起）：有附件的 MIME 帶上 PDF（multipart/mixed），沒有附件的信維持 multipart/alternative。
 - `ApiIntegrationTests`：Production 下 Pickup 拒絕、Smtp 設定不完整拒絕、`PublicBaseUrl` 不是 http(s) 網址拒絕（`ProductionSafetyValidation_WithSmtpAndInvalidPublicBaseUrl_ShouldFailFast`）、完整設定通過。
-- `SystemHealthTests.CheckWeights_ShouldSumTo150`：寄信服務權重 10（0.9.79 加入「日誌管線」後總權重為 145，0.9.96 加入「排程作業」後為 150）。
+- `SystemHealthTests.CheckWeights_ShouldSumTo195`：寄信服務權重 10（0.9.79 加入「日誌管線」後總權重為 145，0.9.96 加入「排程作業」後為 150；現行 20 項總權重 195）。
 
 ## 九、相關程式與文件
 

@@ -6,6 +6,7 @@ using MyProject.Dtos.Admins;
 using MyProject.Share.Helpers;
 using MyProject.Web.Client.Api;
 using MyProject.Web.Client.Auth;
+using MyProject.Web.Client.Commons;
 using MyProject.Web.Components.Commons;
 using MyProject.Web.Configuration.Parameters;
 
@@ -36,6 +37,9 @@ namespace MyProject.Web.Client.Views.Admins
 
         private SystemParameterOverviewDto? overview;
         private bool isLoading;
+
+        /// <summary>第一次讀取結束了沒（成功或失敗都算）：還沒時顯示骨架（0.10.60 起，LoadingPlaceholders）。</summary>
+        private bool hasLoaded;
 
         /// <summary>要捲到的分類（例如「資料保留」）；「資料保留與清理」頁的「修改」帶 <c>?group=</c> 進來（0.9.133 起）。</summary>
         [Parameter]
@@ -111,6 +115,9 @@ namespace MyProject.Web.Client.Views.Admins
             finally
             {
                 isLoading = false;
+                hasLoaded = true;
+                // 存檔後在背景重讀（不等待）時沒有事件替它重畫，要自己畫（0.10.65 起）。
+                StateHasChanged();
             }
         }
 
@@ -137,6 +144,9 @@ namespace MyProject.Web.Client.Views.Admins
             modalVisible = true;
         }
 
+        /// <summary>「儲存」送出中轉圈、不能再按（0.10.65 起，可用性報告 P1）。</summary>
+        private readonly FormSaveFeedback saveFeedback = new();
+
         private async Task OnModalOkAsync()
         {
             // 第一行先把 Visible 搶回來（見 FormModalFlow）。
@@ -156,6 +166,12 @@ namespace MyProject.Web.Client.Views.Admins
             if (editing is not { } item)
             {
                 return true;
+            }
+
+            // 送出中再按（例如鍵盤 Enter）：不重送、窗留著。
+            if (saveFeedback.IsSaving)
+            {
+                return false;
             }
 
             editErrorMessage = string.Empty;
@@ -181,17 +197,50 @@ namespace MyProject.Web.Client.Views.Admins
                 }
             }
 
-            var result = await Api.SaveAsync(definition.Key, raw, item.Override?.ConcurrencyStamp);
+            var result = await saveFeedback.WhileSavingAsync(StateHasChanged, () => Api.SaveAsync(definition.Key, raw, item.Override?.ConcurrencyStamp));
             if (!result.Success)
             {
+                // 別人在開窗後改過這個參數（0.10.68 起）：窗不關，載入最新的版本號（以前沿用舊的，重試永遠衝突），你輸入的值保留。
+                if (StaleEditFlow.IsStale(result))
+                {
+                    await ReloadEditingAsync(result.UserMessage());
+                    return false;
+                }
+
                 editErrorMessage = result.UserMessage();
                 return false;
             }
 
-            ViewNotification.Warning(notificationService, result.Message);
-            await ReloadAsync();
+            ViewNotification.Success(notificationService, result.Message);
+            // 存檔成功直接關窗，清單在背景重讀（0.10.65 起，同其他資料頁的 FormSaveFeedback）。
+            _ = ReloadAsync();
             return true;
         }
+
+        /// <summary>版本衝突時讀回這個參數的最新狀態（版本號、目前的值），視窗裡輸入的值不動（0.10.68 起，StaleEditFlow）。</summary>
+        private async Task ReloadEditingAsync(string serverMessage)
+        {
+            if (editing is not { } item
+                || !await StaleEditFlow.AskReloadAsync(modalService, logger, serverMessage, "你輸入的值保留在視窗裡，再按一次「儲存」會以你的值為準。", "SystemParameter")
+                || !await ReloadAsync())
+            {
+                return;
+            }
+
+            var latest = overview?.Items.FirstOrDefault(x => string.Equals(x.Definition.Key, item.Definition.Key, StringComparison.OrdinalIgnoreCase));
+            if (latest is null)
+            {
+                ViewNotification.Error(notificationService, "讀取最新資料失敗：找不到這個參數。");
+                return;
+            }
+
+            editing = latest;
+            logger.LogInformation("Stale system parameter edit reloaded. ParameterKey={ParameterKey}", latest.Definition.Key);
+            ViewNotification.Info(notificationService, $"已載入最新資料：對方剛存的值是 {SystemParameterValueCodec.Display(latest.Definition, latest.EffectiveValue)}。你輸入的值保留著，請確認後再按「儲存」。");
+        }
+
+        /// <summary>換頁前使用者選了「放棄變更」（UnsavedChangesGuard，0.10.68 起）：關窗。</summary>
+        private void DiscardForNavigation() => modalVisible = false;
 
         private async Task OnResetAsync(SystemParameterItemDto item)
         {
@@ -221,7 +270,7 @@ namespace MyProject.Web.Client.Views.Admins
                     return;
                 }
 
-                ViewNotification.Warning(notificationService, result.Message);
+                ViewNotification.Success(notificationService, result.Message);
                 await ReloadAsync();
             }
             catch (Exception ex)
@@ -245,7 +294,7 @@ namespace MyProject.Web.Client.Views.Admins
                 var result = await Api.ResetAsync(orphan.ParameterKey, orphan.ConcurrencyStamp);
                 if (result.Success)
                 {
-                    ViewNotification.Warning(notificationService, result.Message);
+                    ViewNotification.Success(notificationService, result.Message);
                 }
                 else
                 {
@@ -278,7 +327,7 @@ namespace MyProject.Web.Client.Views.Admins
         };
 
         /// <summary>伺服器已換成本地時間（不帶時差）送來，這裡只格式化。</summary>
-        private static string ToLocalText(DateTime local) => local.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        private static string ToLocalText(DateTime local) => local.ToString(DisplayFormats.DateTime, CultureInfo.InvariantCulture);
 
         /// <summary>修改窗的輸入；依參數型別只用其中一個欄位。record 讓「有沒有改過」可以直接比較。</summary>
         private sealed record ParameterEditModel

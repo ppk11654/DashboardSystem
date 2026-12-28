@@ -5,15 +5,15 @@
 //   W3 離線：已開的頁面出現離線提示列、操作時顯示「目前離線」訊息、離線重新整理外框仍開得起來且不被登出、側邊選單換頁不卡死。
 //   W4 恢復連線：提示列消失、自動重新載入回到正常、推播重新連線。
 //   W5 部署新版：改發佈輸出的 service-worker-assets.js 版本 → 出現新版本提示列 → 按「立即更新」後重新載入一次、換成新版快取；「稍後」可收起。
-//   W6 英文瀏覽器（en-US）的日期仍是 zh-TW 格式（只載中日韓語系資料 icudt_CJK.dat 之後）。
+//   W6 英文瀏覽器（en-US）的日期仍是全站格式 yyyy-MM-dd HH:mm（0.10.69 起 DisplayFormats；之前是 zh-TW 的上午／下午）。
 //   W7 瀏覽器有網路、只是伺服器暫時連不上：顯示連不上的訊息、不登出；伺服器回來後 15 秒內自動重新載入（不靠瀏覽器的恢復連線事件）。
-// ＋36 路由煙霧測試（Service Worker 接管下）。結果寫到 E2E_OUT_DIR/m12-results.json 與 smoke-results.json。
+// ＋35 路由煙霧測試（Service Worker 接管下）。結果寫到 E2E_OUT_DIR/m12-results.json 與 smoke-results.json。
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { apiUrl, baseUrl, createRecorder, execute, launchBrowser, login, newContext, screenshot, waitForPredicate } from './common.mjs';
-import { clickToolbar } from './crud-ui.mjs';
+import { clickToolbar, ERROR_NOTICE, NOTICE } from './crud-ui.mjs';
 import { seedProjects } from './m04-views.mjs';
 import { runSmoke } from './smoke-routes.mjs';
 
@@ -111,10 +111,10 @@ try {
   const offlineBar = await page.locator('.app-offline-bar').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
   // 按清單的「重新整理」（一定會呼叫 API）。
   await clickToolbar(page, '重新整理').catch(() => {});
-  const offlineToast = await page.locator('.ant-notification-notice', { hasText: '目前離線' }).first().innerText({ timeout: 10000 }).catch(() => '');
+  const offlineToast = await page.locator(ERROR_NOTICE, { hasText: '目前離線' }).first().innerText({ timeout: 10000 }).catch(() => '');
   // 0.10.11 實機發現：讀取失敗時不可再說「已更新最新資料」。
   await page.waitForTimeout(1500);
-  const falseSuccess = await page.locator('.ant-notification-notice', { hasText: '已更新最新資料' }).count();
+  const falseSuccess = await page.locator(NOTICE, { hasText: '已更新最新資料' }).count();
   await screenshot(page, 'W3-離線提示列');
   await page.reload({ timeout: 60000 }).catch(() => {});
   // 離線開頁從 Service Worker 的快取啟動 WebAssembly，再讀身分失敗；離線偵測在第一次渲染後才啟動，最多等 20 秒。
@@ -197,15 +197,17 @@ try {
     await p.goto('/projects');
     await p.locator('.ant-table-row').first().waitFor({ timeout: 60000 });
     const text = await p.locator('.ant-table-row').first().innerText();
+    // 0.10.69 起畫面日期一律 DisplayFormats（yyyy-MM-dd HH:mm，24 小時制），不受瀏覽器語言影響。
+    const isoTime = /\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(text);
     const zhTime = /上午|下午/.test(text);
     const enTime = /\b(AM|PM)\b/.test(text);
     await screenshot(p, 'W6-英文瀏覽器專案清單');
-    recorder.add('W6', '英文瀏覽器（en-US）的日期仍是 zh-TW 格式（只載中日韓語系資料）', zhTime && !enTime,
-      `瀏覽器語言 ${await p.evaluate(() => navigator.language)}；第一列「${text.replace(/\s+/g, ' ').slice(0, 90)}」；含上午／下午=${zhTime}、含 AM／PM=${enTime}`);
+    recorder.add('W6', '英文瀏覽器（en-US）的日期仍是全站格式（yyyy-MM-dd HH:mm，24 小時制）', isoTime && !zhTime && !enTime,
+      `瀏覽器語言 ${await p.evaluate(() => navigator.language)}；第一列「${text.replace(/\s+/g, ' ').slice(0, 90)}」；ISO 格式=${isoTime}、含上午／下午=${zhTime}、含 AM／PM=${enTime}`);
     await en.close();
   }
 
-  // 36 路由煙霧（Service Worker 接管下）。
+  // 35 路由煙霧（Service Worker 接管下）。
   await runSmoke(browser, smoke);
 } finally {
   await browser.close();

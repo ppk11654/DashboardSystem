@@ -1,10 +1,10 @@
 ﻿# 日誌檢視 PRD
 
-- 文件版本：1.22
+- 文件版本：1.26
 - 文件狀態：已實作
-- 現行系統版本：0.10.18
+- 現行系統版本：0.10.76
 - 首次實作版本：0.4.26
-- 最後核對日期：2026/11/14
+- 最後核對日期：2026/12/17
 
 ## 一、目標與範圍
 
@@ -21,7 +21,7 @@
 | --- | --- | --- | --- |
 | `/logs` | 系統管理 › 監控與診斷 › 日誌檢視 | 已登入且為管理員（`IsAdmin`） | 系統管理員／維運 |
 
-權限採**管理員專屬**設計：`MagicObjectHelper.角色_監控與診斷`（0.9.113 前為 `角色_統計與分析`）與 `角色_日誌檢視` 有定義並登記於 `SidebarMenuService.MenuPermissionMap`，但**刻意未列入** `RolePermissionService.GetRoleListPermissionAllName()`。因此不會種出 `Permission` 資料列、角色權限矩陣不會顯示這兩項、任何角色都無法被授予，只有 `AuthenticationStateHelper.CheckAccessPage` 的管理員短路能通過。非管理員在側邊欄看不到整個「監控與診斷」群組（0.9.113 前名為「統計與分析」）；直接輸入網址會看到無權限訊息，並留下一筆 `Permission.Denied` 稽核（目標 `Page`／`/logs`，0.9.78 起）。
+權限採**管理員專屬**設計：`MagicObjectHelper.角色_監控與診斷`（0.9.113 前為 `角色_統計與分析`）與 `角色_日誌檢視` 有定義並登記於 `SidebarMenuService.MenuPermissionMap`，但**刻意未列入** `RolePermissionService.GetRoleListPermissionAllName()`。因此不會種出 `Permission` 資料列、角色權限矩陣不會顯示這兩項、任何角色都無法被授予，只有 `AuthenticationStateHelper.CheckAccessPage` 的管理員短路能通過。非管理員在側邊欄看不到整個「監控與診斷」群組（0.9.113 前名為「統計與分析」）；直接輸入網址會看到無權限卡片（0.10.66 起共用 `AccessDeniedNotice`：「你沒有權限存取此頁面」「這一頁只開放給系統管理員。如果工作上需要，請聯絡系統管理員。」，附［回首頁］），並留下一筆 `Permission.Denied` 稽核（目標 `Page`／`/logs`，0.9.78 起）。
 
 頂欄頁名旁有「操作說明」按鈕（0.9.66 起；0.10.9 起為 `ClientPageHelpDialog`），內容為 `Datas/Help/logs.md`，於 `Datas/HelpTopics.json` 登記 `/logs`。
 
@@ -34,12 +34,14 @@
 
 ## 三、畫面與欄位
 
+> **回到這頁時條件還在**（0.10.71 起，可用性報告 S2）：按「查詢」、換頁或排序後，快速區間代碼（`range`，回來時以當下時間重算；自訂區間才記起訖）、最低等級、筆數、關鍵字與錯誤追蹤碼寫進網址並在這次登入記住（`ListQueryNavigator`），從選單回來是同一份查詢，網址可加書籤或分享；登出或重新登入後清空。文字篩選框按 Enter 就查詢。各頁的鍵見[畫面與欄位字典 0.13](../guides/畫面與欄位字典.md)。
+
 **工具列篩選條件**
 
 | 條件 | 型態 | 預設值 | 說明 |
 | --- | --- | --- | --- |
-| 起始／結束時間 | 兩個 `DatePicker`（含時間） | 最近 1 小時 | 區間上限 3 天，超過時自動夾住起始時間並提示；起始晚於結束時自動對調並提示 |
-| 最低等級 | 下拉 | 不限 | 不限／TRACE／DEBUG／INFO／WARN／ERROR／FATAL |
+| 起始／結束時間 | 兩個 `DatePicker`（含時間） | 最近 1 小時 | 區間上限 3 天，超過時自動夾住起始時間並提示；起始晚於結束時：0.10.67 起畫面先擋下（選擇器停用不合理的日期〔`DateRangeRules`〕，同一天時間顛倒時按查詢提醒「結束時間早於開始時間，請調整查詢條件。」、不送出），伺服器的自動對調並提示保留給直接呼叫 API 的情況 |
+| 最低等級 | 下拉 | 不限 | 不限／追蹤（TRACE）／偵錯（DEBUG）／資訊（INFO）／警告（WARN）／錯誤（ERROR）／嚴重錯誤（FATAL）（0.10.73 起中文為主，`LogLevelRankHelper.ToDisplayText`；送 API 仍是原文；結果表格的等級標籤寫中文，展開列看原文） |
 | 筆數 | 數字輸入 | 100 | 語意為「取最新 N 筆」，範圍 1～10000（`LogQueryRequest.MaxTake`），超出時自動調整並提示 |
 | 關鍵字 | 文字 | 空 | 比對整筆原始文字，不分大小寫 |
 | 錯誤追蹤碼 | 文字 | 空 | 0.9.78 起。只留 TraceId 欄位**完全相同**的紀錄（不分大小寫）；使用者回報的 8 碼追蹤碼貼這裡，就能看到該次請求或互動的所有日誌行 |
@@ -59,9 +61,9 @@
 展開列是另一個 `tr`，按鈕不會觸發整列的複製。
 
 工具列按鈕由左至右：查詢（`search`）、全部展開（`unfold_more`）、全部收合（`unfold_less`）、複製本次查詢結果（`content_copy`）、匯出本次查詢結果（`file_download`）、AI 分析（`insights`）。
-查詢失敗時狀態列顯示「查詢日誌失敗：{例外型別}。」並附上錯誤追蹤碼（0.9.78 起）。
+查詢失敗時狀態列顯示「查詢日誌失敗，請稍後再試或聯絡系統管理員。」並附上錯誤追蹤碼（0.9.78 起；0.10.66 起不顯示例外型別）。
 
-**結果表格**：欄位為時間、等級、記錄器、訊息、TraceId（0.9.78 起＝錯誤追蹤碼，HTTP 請求與 Blazor 每次互動各一個 8 碼短碼）；等級以顏色標籤呈現（ERROR/FATAL 紅、WARN 橘、INFO 藍、DEBUG 青）。畫面依時間**倒序**（最新在上），每頁 20 筆。每列可展開，顯示未經任何處理的完整原始文字，含多行例外堆疊追蹤。0.9.70 起展開內容以深梅黑底、淡粉白等寬字呈現（`theme.css` 的 `--app-code-*`，與系統健康監控「最近 24 小時警告以上日誌」展開列、系統例外紀錄堆疊同一組），超出 320px 高度時捲軸也是深色。
+**結果表格**：欄位為時間、等級、記錄器、訊息、追蹤碼（0.10.69 起欄名統一叫「追蹤碼」，原為 TraceId；0.9.78 起＝錯誤追蹤碼，HTTP 請求與 Blazor 每次互動各一個 8 碼短碼）；等級以顏色標籤呈現（ERROR/FATAL 紅、WARN 橘、INFO 藍、DEBUG 青）。畫面依時間**倒序**（最新在上），每頁 10 筆（`MagicObjectHelper.PageSize`）；第一次查詢還沒回來時顯示骨架列（0.10.60 起，`LoadingPlaceholders.TableFirstLoad`）。每列可展開，顯示未經任何處理的完整原始文字，含多行例外堆疊追蹤。0.9.70 起展開內容以深梅黑底、淡粉白等寬字呈現（`theme.css` 的 `--app-code-*`，與系統健康監控「最近 24 小時警告以上日誌」展開列、系統例外紀錄堆疊同一組），超出 320px 高度時捲軸也是深色。
 
 **全部展開／全部收合**（0.9.69 起）：工具列「查詢」右邊兩顆按鈕（`unfold_more`／`unfold_less`）。
 按「全部展開」後**換頁仍維持展開**（`DefaultExpandAllRows` 綁在 `isExpandAll` 上），直到按「全部收合」或重新查詢。
@@ -73,14 +75,14 @@
 - **點一下任一列** → 複製該筆 `Raw`（與匯出每筆相同，含多行堆疊），右下角提示「已複製 1 筆日誌到剪貼簿。」。
   只複製、不切換展開。點左邊的展開圖示、點展開後的原文區塊都**不**觸發複製（實測：展開圖示不冒泡到列的
   `OnRowClick`，原文區塊是另一個 `tr`）。可點的列游標為手指，原文區塊為文字游標。
-- **「複製本次查詢結果（原始 nlog 格式）」**（`content_copy`）→ 複製本次查詢**全部 N 筆**（不受目前頁碼影響），
+- **「複製本次查詢結果（日誌檔原文）」**（`content_copy`）→ 複製本次查詢**全部 N 筆**（不受目前頁碼影響），
   依時間正序，內容與匯出 `.log` 完全一致（兩者共用 `BuildRawText()`）。超過 **1,000 筆**先跳確認窗
   （「仍要複製」／「取消」），建議改用匯出。查無資料時停用。
 - 一律走 `wwwroot/js/clipboard.js` 的 `appClipboard.copyText`：https 或 localhost 用 `navigator.clipboard`，
   內網以 http 部署時退回 `textarea + execCommand`，**http／https 都能用**。瀏覽器拒絕時提示
   「瀏覽器拒絕存取剪貼簿，請手動選取複製。」。
 
-**匯出**：按下匯出後下載 `MyProject.Web-logs-{yyyyMMdd-HHmmss}.log`，內容為**本次查詢結果的全部 N 筆**（不受目前翻到第幾頁影響），**依時間正序（舊→新）**排列，與真實 nlog 檔案的閱讀習慣一致。編碼為 UTF-8 含 BOM，確保以記事本或 Excel 開啟時繁體中文不亂碼。查無資料時匯出按鈕為停用狀態。
+**匯出**：按下匯出後下載 `MyProject.Web-logs-{yyyyMMdd-HHmmss}.log`，內容為**本次查詢結果的全部 N 筆**（不受目前翻到第幾頁影響），**依時間正序（舊→新）**排列，與真實 nlog 檔案的閱讀習慣一致。編碼為 UTF-8 含 BOM，確保以記事本或 Excel 開啟時繁體中文不亂碼。查無資料時匯出按鈕為停用狀態。下載的回應帶 `Cache-Control: no-store`（0.10.74 起 `/api/` 底下一律如此），瀏覽器不會把日誌檔留在快取裡。
 
 **AI 分析**（0.9.4 起）：工具列最右邊的按鈕（`insights`），把**目前查詢結果**送給 AI 整理，結果顯示在
 唯讀對話窗。刻意不重新查詢，行為完全可預測；對話窗頁首會標明分析的時間區間、最低等級、
@@ -198,7 +200,7 @@
 那個優化的原因（見第五節），該測試與執行時刻無關，修正前必紅。
 快速區間與「查前後 1 分鐘」的區間計算（0.9.111）由 `MyProject.Tests/LogTimeRangesTests.cs`（3 支：`Last_ShouldEndAtNowAndStartSpanEarlier`、`Today_ShouldStartAtMidnightAndEndAtNow`、`Around_ShouldSpanOneMinuteEachSide`）守住。
 
-AI 分析對應八個測試檔（0.9.4 起；部分與 AI 例外分析共用，現行共 116 個測試方法；0.9.140 起 `AiChatEndpointTests` 刪去兩支標頭測試，認證標頭改由 `AiLogAnalysisServiceTests` 在線路層斷言）：`AiSettingsTests`、`AiChatEndpointTests`、
+AI 分析對應八個測試檔（0.9.4 起；部分與 AI 例外分析共用，現行共 122 個測試方法；0.9.140 起 `AiChatEndpointTests` 刪去兩支標頭測試，認證標頭改由 `AiLogAnalysisServiceTests` 在線路層斷言）：`AiSettingsTests`、`AiChatEndpointTests`、
 `AiLogPromptBuilderTests`、`AiChatResponseParserTests`、`AiMarkdownRendererTests`、
 `AiLogAnalysisServiceTests`、`AiReportPdfBuilderTests`、`AiModalStyleConventionTests`（0.9.8）。
 0.9.141 起串流另由 `AiStreamingTests`（10，含 `LogAnalysis_AnalyzeStreamingAsync_ShouldAttachPromptToResult`）、

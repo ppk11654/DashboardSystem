@@ -39,6 +39,17 @@ namespace MyProject.Web.Client.Views.Analytics
         [Inject]
         public ILogger<AiCallLogView> logger { get; set; } = default!;
 
+        /// <summary>查詢條件的網址與記憶（0.10.71 起，可用性報告 S2）：回到這頁時條件、頁碼與排序還在。</summary>
+        [Inject]
+        public ListQueryNavigator ListQueryNavigator { get; set; } = default!;
+
+        /// <summary>開頁時的條件（網址 → 這次登入記住的 → 預設）；欄位的 DefaultSortOrder 也用它。</summary>
+        private ListQueryState initialQuery = new();
+        private ListQueryPage? listQuery;
+
+        /// <summary>原本的預設排序：送出時間由新到舊（與預設相同的排序不寫進網址）。</summary>
+        private static readonly ListSort DefaultSort = new(nameof(AiCallLogAdapterModel.OccurredAt), SortDirection.Descending);
+
         private ITable? table;
         private AiCallLogDetailModal? detailModal;
 
@@ -74,16 +85,36 @@ namespace MyProject.Web.Client.Views.Analytics
         private string sortDirection = "None";
 
         private bool isLoading;
+
+        /// <summary>第一次讀清單結束了沒（成功或失敗都算）：還沒時表格顯示骨架列（0.10.60 起，LoadingPlaceholders）。</summary>
+        private bool hasLoaded;
+
+        /// <summary>記錄開關與保留天數讀到了沒：讀到前說明框不寫天數，不會先閃一下錯的天數（0.10.60 起與清單平行讀）。</summary>
+        private bool optionsLoaded;
         private string RoleMessage = string.Empty;
         private bool isAccessChecked;
 
         private List<AiCallLogAdapterModel> items = [];
         private IEnumerable<AiCallLogAdapterModel> selectedRows = [];
-        private bool batchDeleting;
+        private readonly BatchDeleteProgress batchDelete = new();
 
         /// <summary>從 Token 用量明細帶過來的呼叫識別碼；有值時載入後自動開啟該筆明細。</summary>
         [Parameter]
         public Guid? InitialCallId { get; set; }
+
+        /// <summary>
+        /// 還沒開啟的深連結（0.10.71 起）：開頁時（<c>OnInitializedAsync</c> 的第一個 await 之前）與之後參數再帶值時（<c>OnParametersSet</c>）記下來。清單讀取時 <c>ListQueryNavigator</c> 會把網址換成目前的查詢條件
+        ///（不含 <c>callId</c>），頁面隨即把 <see cref="InitialCallId"/> 改回 null —— 直接看參數的話，明細窗還沒開就被清掉。
+        /// </summary>
+        private Guid? pendingCallId;
+
+        protected override void OnParametersSet()
+        {
+            if (InitialCallId is { } callId)
+            {
+                pendingCallId = callId;
+            }
+        }
 
         protected override async Task OnInitializedAsync()
         {
@@ -97,10 +128,16 @@ namespace MyProject.Web.Client.Views.Analytics
                 return;
             }
 
-            // 先取得記錄開關與保留天數再開始渲染，說明框不會先閃一下錯的天數。
-            await ReloadFilterOptionsAsync();
+            // 0.10.60 起權限判定完就畫出框架，選項與清單平行讀；保留天數讀到前說明框不寫天數（optionsLoaded）。
             isAccessChecked = true;
-            await ReloadAsync();
+            // 深連結要在第一個 await 之前記下：OnParametersSet 要等這個方法整個跑完才執行，那時清單已讀完、網址已換掉、參數已是 null。
+            pendingCallId = InitialCallId;
+            // 回到這頁時條件還在（0.10.71 起）：網址或這次登入記住的查詢條件、頁碼與排序。
+            listQuery = ListQueryNavigator.Open();
+            initialQuery = listQuery.Initial;
+            ApplyQuery(initialQuery);
+
+            await Task.WhenAll(ReloadFilterOptionsAsync(), ReloadAsync());
         }
 
         /// <summary>
@@ -110,8 +147,8 @@ namespace MyProject.Web.Client.Views.Analytics
         private string FilterSignature()
             => string.Join(
                 "\u001f",
-                startDate?.ToString("yyyy-MM-dd") ?? string.Empty,
-                endDate?.ToString("yyyy-MM-dd") ?? string.Empty,
+                startDate?.ToString(DisplayFormats.Date) ?? string.Empty,
+                endDate?.ToString(DisplayFormats.Date) ?? string.Empty,
                 selectedOperation,
                 selectedSuccess,
                 selectedModel,
@@ -144,12 +181,12 @@ namespace MyProject.Web.Client.Views.Analytics
         protected override async Task OnAfterRenderAsync(bool firstRender)
         {
             // 深連結：等畫面（含明細元件）渲染完才開，detailModal 的 @ref 才有值。
-            if (InitialCallId is not { } callId || detailModal is null)
+            if (pendingCallId is not { } callId || detailModal is null)
             {
                 return;
             }
 
-            InitialCallId = null;
+            pendingCallId = null;
 
             var result = await Api.FindByCallIdAsync(callId);
             if (result.Success)
@@ -180,6 +217,7 @@ namespace MyProject.Web.Client.Views.Analytics
             IsRecordingEnabled = options.Enabled;
             RetentionDays = options.RetentionDays;
             ContentScanLimit = options.ContentScanLimit;
+            optionsLoaded = true;
 
             // 目前選取的值若已不存在（例如被清除），退回「不限」，避免停在查不到東西的狀態。
             if (string.IsNullOrEmpty(selectedOperation) == false && filterOptions.Operations.Contains(selectedOperation) == false)
@@ -202,6 +240,7 @@ namespace MyProject.Web.Client.Views.Analytics
         /// </summary>
         private async Task LoadAsync(bool scan, bool recordSearch)
         {
+            listQuery?.Save(CurrentQuery());
             // 換頁、排序、查詢與刪除後都會走到這裡：勾選只在目前這一頁有效（0.9.132 起）。
             selectedRows = [];
             var request = BuildRequest(_pageIndex, _pageSize);
@@ -273,9 +312,32 @@ namespace MyProject.Web.Client.Views.Analytics
                 {
                     isScanning = false;
                     isLoading = false;
+                    hasLoaded = true;
                     StateHasChanged();
                 }
             }
+        }
+
+        /// <summary>目前的條件 → 網址（0.10.71 起）。</summary>
+        private ListQueryState CurrentQuery() => new ListQueryState()
+            .SetDateTime("from", startDate).SetDateTime("to", endDate)
+            .Set("op", selectedOperation).Set("result", selectedSuccess).Set("model", selectedModel)
+            .Set("account", accountFilter).Set(ListQueryState.KeywordKey, keyword)
+            .SetPage(_pageIndex).SetSort(sortField, sortDirection, DefaultSort);
+
+        /// <summary>網址 → 工具列與清單狀態（0.10.71 起）。</summary>
+        private void ApplyQuery(ListQueryState query)
+        {
+            // 內文關鍵字不記：要逐檔重新掃描（長時間請求），回到這頁時只套用其他條件。
+            startDate = query.GetDateTime("from");
+            endDate = query.GetDateTime("to");
+            selectedOperation = query.GetString("op");
+            selectedSuccess = query.GetString("result");
+            selectedModel = query.GetString("model");
+            accountFilter = query.GetString("account");
+            keyword = query.Keyword;
+            _pageIndex = query.Page;
+            (sortField, sortDirection) = query.Sort;
         }
 
         /// <summary>清單與匯出共用同一組條件，只有分頁不同（日期當成伺服器的本地日期送出，不帶時差）。</summary>
@@ -313,6 +375,12 @@ namespace MyProject.Web.Client.Views.Analytics
 
         private async Task OnSearchAsync()
         {
+            // 日期區間顛倒就不查（0.10.67 起，DateRangeRules）。
+            if (DateRangeRules.BlockIfReversed(notificationService, startDate, endDate))
+            {
+                return;
+            }
+
             if (isScanning)
             {
                 return;
@@ -399,7 +467,7 @@ namespace MyProject.Web.Client.Views.Analytics
             catch (Exception ex)
             {
                 logger.LogError(ex, "AI call logs merged PDF download failed.");
-                ViewNotification.UnexpectedError(notifications, $"PDF 匯出失敗：{ex.GetType().Name}。", ex);
+                ViewNotification.UnexpectedError(notifications, $"PDF 匯出失敗，請稍後再試或聯絡系統管理員。", ex);
             }
         }
 
@@ -431,7 +499,7 @@ namespace MyProject.Web.Client.Views.Analytics
             var result = await Api.DeleteAsync(item.Id);
             if (result.Success)
             {
-                ViewNotification.Warning(notificationService, "已刪除對話紀錄。");
+                ViewNotification.Success(notificationService, "已刪除對話紀錄。");
                 await ReloadFilterOptionsAsync();
                 await ReloadAsync();
             }
@@ -453,8 +521,7 @@ namespace MyProject.Web.Client.Views.Analytics
                     return;
                 }
 
-                batchDeleting = true;
-                var outcome = await BatchDelete.RunAsync(selected, x => x.Id.ToString(), Describe, x => Api.DeleteAsync(x.Id), logger);
+                var outcome = await BatchDelete.RunAsync(selected, x => x.Id.ToString(), Describe, x => Api.DeleteAsync(x.Id), logger, batchDelete);
                 BatchDelete.Notify(notificationService, outcome);
                 await ReloadFilterOptionsAsync();
                 await ReloadAsync();
@@ -466,7 +533,7 @@ namespace MyProject.Web.Client.Views.Analytics
             }
             finally
             {
-                batchDeleting = false;
+                batchDelete.Finish();
             }
 
             static string Describe(AiCallLogAdapterModel x) => $"{x.OccurredAt:yyyy-MM-dd HH:mm:ss}「{x.Operation}」";

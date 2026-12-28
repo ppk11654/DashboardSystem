@@ -18,7 +18,7 @@ namespace MyProject.Web.Client.Views.Analytics
     {
         private static readonly (LogLevelRank Level, string Description)[] LevelOptions =
         [
-            (LogLevelRank.Trace, "最詳細，含框架層級細節"),
+            (LogLevelRank.Trace, "最詳細，含系統元件的細節"),
             (LogLevelRank.Debug, "含查詢條件、換頁等排錯資訊"),
             (LogLevelRank.Info, "含使用者操作軌跡，日常建議值"),
             (LogLevelRank.Warn, "僅警告以上"),
@@ -36,7 +36,7 @@ namespace MyProject.Web.Client.Views.Analytics
         public ModalService ModalService { get; set; } = default!;
 
         [Inject]
-        public MessageService MessageService { get; set; } = default!;
+        public NotificationService NotificationService { get; set; } = default!;
 
         [Inject]
         public ILogger<LogLevelSettingView> Logger { get; set; } = default!;
@@ -49,6 +49,12 @@ namespace MyProject.Web.Client.Views.Analytics
 
         private string RoleMessage = string.Empty;
         private bool isAccessChecked;
+
+        /// <summary>第一次讀取結束了沒（成功或失敗都算）：還沒時內容區顯示骨架（0.10.60 起，之前資料到了才畫、整片空白）。</summary>
+        private bool hasLoaded;
+
+        /// <summary>讀取失敗的原因（0.10.77 起）：顯示在頁面上，不可再放進 <see cref="RoleMessage"/>（那會讓管理員看到「你沒有權限」）。</summary>
+        private string? loadError;
 
         /// <summary>前端診斷記錄可以選的時間（分鐘），與伺服器 <c>ClientDiagnosticsRegistry.DurationMinutes</c> 相同。</summary>
         private static readonly int[] DiagnosticsDurations = [15, 30, 60, 120, 240, 480];
@@ -71,12 +77,15 @@ namespace MyProject.Web.Client.Views.Analytics
             }
 
             // 每次進頁與每次操作後都重讀真實狀態，不快取（伺服器的 Singleton 才是唯一來源）。
-            var result = await Api.GetAsync();
+            // 0.10.60 起先畫框架，讀到之前顯示骨架。
             isAccessChecked = true;
+            var result = await Api.GetAsync();
+            hasLoaded = true;
             if (!result.Success || result.Data is not { } state)
             {
-                RoleMessage = result.UserMessage();
-                Logger.LogWarning("Failed to load the log level state. Message={Message}", result.UserMessage());
+                loadError = result.UserMessage();
+                ViewNotification.Error(NotificationService, $"讀取日誌設定失敗：{loadError}");
+                Logger.LogWarning("Failed to load the log level state. Message={Message}", loadError);
                 return;
             }
 
@@ -111,13 +120,13 @@ namespace MyProject.Web.Client.Views.Analytics
             });
             if (!result.Success || result.Data is not { } session)
             {
-                _ = MessageService.ErrorAsync(result.UserMessage());
+                ViewNotification.Error(NotificationService, result.UserMessage());
                 return;
             }
 
             diagnosticsAccount = string.Empty;
             await LoadDiagnosticsAsync();
-            _ = MessageService.SuccessAsync($"已對 {session.Account} 開啟前端診斷記錄（{session.Level}，至 {session.ExpiresAtLocal:HH:mm}）");
+            ViewNotification.Success(NotificationService, $"已對 {session.Account} 開啟前端診斷記錄：{LogLevelRankHelper.ToDisplayText(session.Level)}，到 {session.ExpiresAtLocal:HH:mm}");
         }
 
         private async Task OnStopDiagnosticsAsync(ClientDiagnosticsSessionDto session)
@@ -128,11 +137,11 @@ namespace MyProject.Web.Client.Views.Analytics
             await LoadDiagnosticsAsync();
             if (!result.Success)
             {
-                _ = MessageService.ErrorAsync(result.UserMessage());
+                ViewNotification.Error(NotificationService, result.UserMessage());
                 return;
             }
 
-            _ = MessageService.SuccessAsync($"已關閉 {session.Account} 的前端診斷記錄");
+            ViewNotification.Success(NotificationService, $"已關閉 {session.Account} 的前端診斷記錄");
         }
 
         private void ApplyState(LogLevelStateDto state)
@@ -153,7 +162,7 @@ namespace MyProject.Web.Client.Views.Analytics
                 var confirmed = await ConfirmDialog.AskAsync(
                     ModalService,
                     "確認調整日誌等級",
-                    $"調整為 {LogLevelRankHelper.ToLevelText(target)} 會大幅增加日誌量，"
+                    $"調整為「{LogLevelRankHelper.ToDisplayText(target)}」會大幅增加日誌量，"
                         + "請在排查完問題後記得調回來。確定要套用嗎？",
                     "套用");
 
@@ -168,13 +177,13 @@ namespace MyProject.Web.Client.Views.Analytics
             var result = await Api.ApplyAsync(LogLevelRankHelper.ToLevelText(target));
             if (!result.Success || result.Data is not { } state)
             {
-                _ = MessageService.ErrorAsync(result.UserMessage());
+                ViewNotification.Error(NotificationService, result.UserMessage());
                 return;
             }
 
             ApplyState(state);
             selectedLevel = effectiveLevel;
-            _ = MessageService.SuccessAsync($"已套用日誌等級：{LogLevelRankHelper.ToLevelText(target)}");
+            ViewNotification.Success(NotificationService, $"已套用日誌等級：{LogLevelRankHelper.ToDisplayText(target)}");
         }
 
         private async Task OnRestoreAsync()
@@ -183,14 +192,14 @@ namespace MyProject.Web.Client.Views.Analytics
             var result = await Api.RestoreAsync();
             if (!result.Success || result.Data is not { } state)
             {
-                _ = MessageService.ErrorAsync(result.UserMessage());
+                ViewNotification.Error(NotificationService, result.UserMessage());
                 return;
             }
 
             ApplyState(state);
             selectedLevel = effectiveLevel;
-            _ = MessageService.SuccessAsync(
-                $"已還原為系統預設等級：{LogLevelRankHelper.ToLevelText(effectiveLevel)}");
+            ViewNotification.Success(
+                NotificationService, $"已還原為系統預設等級：{LogLevelRankHelper.ToDisplayText(effectiveLevel)}");
         }
     }
 }

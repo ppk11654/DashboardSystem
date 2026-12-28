@@ -14,9 +14,12 @@
 }
 else if (string.IsNullOrEmpty(RoleMessage) == false)
 {
-    <div class="alert alert-danger" role="alert">
-        @RoleMessage
-    </div>
+    <AccessDeniedNotice />
+}
+else if (!hasLoaded)
+{
+    @* 第一次讀取中：骨架（0.10.60 起）。 *@
+    @LoadingPlaceholders.Block
 }
 else
 {
@@ -25,7 +28,7 @@ else
             <div class="agent-playground-sidebar-title">我的對話</div>
             @if (conversations.Count == 0)
             {
-                <div class="agent-playground-empty">還沒有對話。送出第一則訊息後會出現在這裡。</div>
+                <div class="agent-playground-empty">目前沒有對話。送出第一則訊息後會出現在這裡。</div>
             }
             else
             {
@@ -41,7 +44,7 @@ else
                                     @onclick="@(async () => await OnOpenConversationAsync(item))">
                                 <span class="agent-playground-list-title">@item.Title</span>
                                 <span class="agent-playground-list-meta">
-                                    @item.UpdatedAt.ToString("yyyy/MM/dd HH:mm")
+                                    @item.UpdatedAt.ToString(DisplayFormats.DateTime)
                                     @if (item.HasPendingApproval)
                                     {
                                         <span class="agent-playground-list-pending">待核准</span>
@@ -93,12 +96,18 @@ else
                     @if (entries.Count == 0 && isRunning == false)
                     {
                         <div class="agent-playground-empty">試試看（點一下會填進輸入框）：</div>
-                        <div class="admin-assistant-samples">
-                            @foreach (var sample in SamplePrompts)
-                            {
-                                <button type="button" class="admin-assistant-sample" @onclick="@(() => inputText = sample)">@sample</button>
-                            }
-                        </div>
+                        @foreach (var group in SampleGroups)
+                        {
+                            <div class="admin-assistant-sample-group">
+                                <span class="admin-assistant-sample-title">@group.Title</span>
+                                <div class="admin-assistant-samples">
+                                    @foreach (var sample in group.Prompts)
+                                    {
+                                        <button type="button" class="admin-assistant-sample" @onclick="@(() => inputText = sample)">@sample</button>
+                                    }
+                                </div>
+                            </div>
+                        }
                     }
 
                     @foreach (var entry in entries)
@@ -253,6 +262,7 @@ else
            @bind-Visible="@renameVisible"
            MaskClosable="false"
            Keyboard="true"
+           ConfirmLoading="@renameFeedback.IsSaving"
            OkText="@("儲存")"
            CancelText="@("取消")"
            OnOk="@(async () => await OnRenameSaveAsync())">

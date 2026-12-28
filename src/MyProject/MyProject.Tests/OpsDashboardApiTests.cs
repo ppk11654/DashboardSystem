@@ -191,11 +191,25 @@ public sealed class SystemHealthApiTests : IClassFixture<ApiTestApplicationFacto
 
         Assert.Contains(report.Items, x => x.Name == "資料庫" && x.Category == "Database" && x.Weight == 25);
         Assert.Contains(report.Items, x => x.Name == "LLM API");
+        Assert.Contains(report.Items, x => x.Category == "Cpu" && x.Weight == 5);
+        Assert.Contains(report.Items, x => x.Category == "Memory" && x.Weight == 5);
+        Assert.Contains(report.Items, x => x.Category == "Disk" && x.Weight == 10);
+        Assert.DoesNotContain(report.Items, x => x.Category == "Host");
+        Assert.Contains(report.Items, x => x.Category == "OsEvents" && x.Weight == 10);
+        Assert.Contains(report.Items, x => x.Category == "Restarts" && x.Weight == 5);
+        Assert.Contains(report.Items, x => x.Category == "Runtime" && x.Weight == 5);
+        Assert.Contains(report.Items, x => x.Category == "Certificate" && x.Weight == 10);
+        // 作業系統與網站程序的資訊；測試主機以 http 連線、沒有設定 https 網址，憑證不扣分。
+        Assert.Contains(report.HostResources.SystemInfo, x => x.Name == ".NET 執行環境");
+        Assert.Equal("Healthy", report.Items.Single(x => x.Category == "Certificate").Status);
+        // 程式目錄所在的磁碟一定列入評分，而且列在最前面。
+        Assert.True(report.HostResources.Drives[0].IsScored);
+        Assert.Contains("程式", report.HostResources.Drives[0].Purposes);
         Assert.InRange(report.Score, 0, 100);
         Assert.Contains(report.Status, new[] { "Healthy", "Degraded", "Unhealthy" });
         Assert.Contains(report.Light, new[] { "Green", "Yellow", "Red" });
         Assert.True(report.IsEmailEnabled);
-        Assert.Equal("Pickup", report.EmailProviderText);
+        Assert.Equal("存成檔案、不寄出（Pickup，開發用）", report.EmailProviderText);
         Assert.Equal("ops-admin@e2e.test", report.DefaultTestEmailTo);
         Assert.Equal(DateTimeKind.Unspecified, report.CheckedAtLocal.Kind);
         OpsApiTestUsers.AssertNoOffset(text);
@@ -308,7 +322,6 @@ public sealed class DashboardApiTests : IClassFixture<ApiTestApplicationFactory>
         Assert.Equal(["/projects", "/categories", "/teams"], dashboard.QuickLinks.Select(x => x.Url));
         Assert.False(string.IsNullOrWhiteSpace(dashboard.SystemName));
         Assert.False(string.IsNullOrWhiteSpace(dashboard.SystemVersion));
-        Assert.Equal("Testing", dashboard.EnvironmentName);
     }
 
     [Fact]

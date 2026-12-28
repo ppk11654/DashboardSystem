@@ -32,7 +32,7 @@ public class SourceTreeConventionTests
     [Fact]
     public void SourceTree_ShouldPointAtTheRealProjectFolders()
     {
-        Assert.True(File.Exists(Path.Combine(SourceTree.SourceRoot, "DashboardSystem.slnx")));
+        Assert.True(Directory.EnumerateFiles(SourceTree.SourceRoot, "*.slnx", SearchOption.TopDirectoryOnly).Any());
         Assert.True(File.Exists(SourceTree.WebFile("MyProject.Web.csproj")));
         Assert.True(File.Exists(Path.Combine(SourceTree.ClientWebRoot, "index.html")));
         Assert.True(Directory.Exists(Path.Combine(SourceTree.Client, "Pages")));

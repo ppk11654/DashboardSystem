@@ -11,6 +11,7 @@ using MyProject.Models.Systems;
 using MyProject.Share.Helpers;
 using MyProject.Web.Client.Api;
 using MyProject.Web.Client.Auth;
+using MyProject.Web.Client.Commons;
 using MyProject.Web.Components.Commons;
 
 namespace MyProject.Web.Client.Views.ProjectSetups;
@@ -22,6 +23,10 @@ namespace MyProject.Web.Client.Views.ProjectSetups;
 /// </summary>
 public partial class ProjectSetupViewView
 {
+    /// <summary>伺服器連不連得上（0.10.63 起）：連不上時開窗方法直接說明、不開窗。</summary>
+    [Inject]
+    public ServerReachability Reachability { get; set; } = default!;
+
     [Inject]
     public ProjectSetupApi Api { get; set; } = default!;
 
@@ -40,9 +45,13 @@ public partial class ProjectSetupViewView
     [Inject]
     public ILogger<ProjectSetupViewView> Logger { get; set; } = default!;
 
+    /// <summary>清單條件的網址與記憶（可用性報告 S2）：回到清單時關鍵字、頁碼、排序與「顯示已刪除」還在。</summary>
+    [Inject]
+    public ListQueryNavigator ListQueryNavigator { get; set; } = default!;
+
     private List<ProjectSetupAdapterModel> records = [];
     private IEnumerable<ProjectSetupAdapterModel> selectedRows = [];
-    private bool batchDeleting;
+    private readonly BatchDeleteProgress batchDelete = new();
     /// <summary>「異動歷程」對話窗（0.9.173 起），由每列的 AuditHistoryButton 叫出。</summary>
     private AuditHistoryDialog historyDialog = default!;
     private int _pageIndex = 1;
@@ -53,10 +62,23 @@ public partial class ProjectSetupViewView
     private string sortDirection = "None";
     private bool showDeleted;
 
+    /// <summary>開頁時的清單條件（網址 → 這次登入記住的 → 預設）；欄位的 DefaultSortOrder 也用它。</summary>
+    private ListQueryState initialQuery = new();
+    private ListQueryPage? listQuery;
+
+    /// <summary>預設排序：更新時間由新到舊（與預設相同的排序不寫進網址）。</summary>
+    private static readonly ListSort DefaultSort = new(nameof(ProjectSetupAdapterModel.UpdatedAt), SortDirection.Descending);
+
     /// <summary>有刪除權限（勾選欄與「刪除選取」用；0.9.150 起不用 RequirePermission 包勾選欄，見 razor 的註解）。</summary>
     private bool canDelete;
     private string RoleMessage = string.Empty;
     private bool isAccessChecked;
+
+    /// <summary>第一次讀清單結束了沒（成功或失敗都算）：還沒時表格顯示骨架列（LoadingPlaceholders）。</summary>
+    private bool hasLoaded;
+
+    /// <summary>對話窗「先開窗、再讀資料」的狀態（FormLoadGate）。</summary>
+    private readonly FormLoadGate formLoad = new();
 
     private string modalTitle = "專案監控設定維護";
     private bool modalVisible;
@@ -66,6 +88,29 @@ public partial class ProjectSetupViewView
 
     /// <summary>未儲存變更偵測：開窗時 Capture、按取消／儲存時比對（不要改用 EditContext.IsModified()，AntDesign 的輸入元件不會通知它）。</summary>
     private readonly FormDirtyTracker dirtyTracker = new();
+
+    /// <summary>版本衝突合併時說出「兩邊都改過」的欄位（屬性→畫面上的欄位名稱，StaleEditFlow）。</summary>
+    private static readonly Dictionary<string, string> FieldLabels = new()
+    {
+        [nameof(ProjectSetupAdapterModel.Env)] = "環境",
+        [nameof(ProjectSetupAdapterModel.Name)] = "名稱",
+        [nameof(ProjectSetupAdapterModel.Client)] = "顯示標籤",
+        [nameof(ProjectSetupAdapterModel.Url)] = "網站 URL",
+        [nameof(ProjectSetupAdapterModel.HttpMethod)] = "HTTP Method",
+        [nameof(ProjectSetupAdapterModel.RequestBody)] = "JSON 本文",
+        [nameof(ProjectSetupAdapterModel.UseHongtuSignature)] = "HongTu 簽章",
+        [nameof(ProjectSetupAdapterModel.Server)] = "資料庫伺服器／端點",
+        [nameof(ProjectSetupAdapterModel.Db)] = "資料庫名稱",
+        [nameof(ProjectSetupAdapterModel.DbType)] = "資料庫類型",
+        [nameof(ProjectSetupAdapterModel.Description)] = "描述",
+        [nameof(ProjectSetupAdapterModel.IsEnabled)] = "啟用狀態",
+    };
+
+    /// <summary>存檔的回饋：儲存中轉圈、成功直接關窗、清單列淡綠標示（FormSaveFeedback）。</summary>
+    private readonly FormSaveFeedback saveFeedback = new();
+
+    /// <summary>清單上剛存的那一列淡綠色（Table 的 RowClassName）。</summary>
+    private string SavedRowClass(RowData<ProjectSetupAdapterModel> row) => saveFeedback.RowClass(row.Data.Id);
 
     protected override async Task OnInitializedAsync()
     {
@@ -80,8 +125,17 @@ public partial class ProjectSetupViewView
 
         canDelete = Permissions.CanAccessAction(MagicObjectHelper.角色_專案監控設定, PermissionActions.Delete);
 
+        // 回到清單時條件還在：網址或這次登入記住的關鍵字、頁碼、排序與「顯示已刪除」（含「資料保留與清理」頁帶的 ?deleted=1）。
+        listQuery = ListQueryNavigator.Open();
+        initialQuery = listQuery.Initial;
+        searchText = initialQuery.Keyword;
+        _pageIndex = initialQuery.Page;
+        (sortField, sortDirection) = initialQuery.Sort;
+        showDeleted = initialQuery.Deleted && canDelete;
+
         // ⚠️ 勾選欄是否出現（canDelete）要在表格第一次畫出來之前定案：表格畫好後才加上 <Selection />，
         // AntDesign 之後釋放它時會丟 NullReferenceException（整頁出現錯誤列）。
+        // 權限判定完就畫出框架，資料讀到之前表格顯示骨架列（LoadingExperienceConventionTests）。
         isAccessChecked = true;
         await ReloadAsync();
     }
@@ -103,7 +157,9 @@ public partial class ProjectSetupViewView
     {
         // 換頁、排序、搜尋、切換與刪除後都會走到這裡：勾選只在目前這一頁有效。
         selectedRows = [];
+        listQuery?.Save(ListQueryState.ForList(searchText, _pageIndex, sortField, sortDirection, showDeleted, DefaultSort));
         var result = await Api.SearchAsync(CurrentRequest(recordSearch));
+        hasLoaded = true;
         if (!result.Success || result.Data is null)
         {
             ViewNotification.Error(NotificationService, result.UserMessage());
@@ -135,7 +191,7 @@ public partial class ProjectSetupViewView
     {
         if (await ReloadAsync())
         {
-            ViewNotification.Warning(NotificationService, "已更新最新資料");
+            ViewNotification.Success(NotificationService, "已更新最新資料");
         }
     }
 
@@ -159,12 +215,20 @@ public partial class ProjectSetupViewView
 
     private async Task OnAddAsync()
     {
+        if (Reachability.BlockIfUnreachable(NotificationService))
+        {
+            return;
+        }
+
+        // 先開窗（窗內顯示骨架），再讀選項（FormLoadGate）。
+        var load = formLoad.Begin();
+        modalTitle = "新增專案監控設定";
+        modalVisible = true;
         CurrentRecord = new() { Env = "production", DbType = "SQL Server" };
         isNewRecordMode = true;
-        modalTitle = "新增專案監控設定";
-        // ⚠️ 必須是開窗前的最後一步：任何預設值都要先塞完，否則會被當成使用者的變更。
+        // ⚠️ 必須是讀完前的最後一步：任何預設值都要先塞完，否則會被當成使用者的變更。
         dirtyTracker.Capture(CurrentRecord);
-        modalVisible = true;
+        formLoad.Complete(load);
         await Task.CompletedTask; // 沒有團隊選項的模組不必讀任何東西；保留 async 讓兩種變化的簽章一致
     }
 
@@ -174,19 +238,85 @@ public partial class ProjectSetupViewView
     /// <summary>開修改窗：向伺服器讀這一筆的最新資料與版本號（伺服器寫「查看」稽核）。</summary>
     private async Task OnEditAsync(ProjectSetupAdapterModel record)
     {
+        if (Reachability.BlockIfUnreachable(NotificationService))
+        {
+            return;
+        }
+
+        // 先開窗（窗內顯示骨架），再讀這一筆；讀的期間使用者關窗就丟掉結果（FormLoadGate）。
+        var load = formLoad.Begin();
+        modalTitle = "修改專案監控設定";
+        modalVisible = true;
         var result = await Api.GetAsync(record.Id);
+        if (!formLoad.IsCurrent(load))
+        {
+            return;
+        }
+
         if (!result.Success || result.Data is null)
         {
+            formLoad.Cancel();
+            modalVisible = false;
             ViewNotification.Error(NotificationService, result.UserMessage());
             await ReloadAsync();
             return;
         }
 
         isNewRecordMode = false;
-        modalTitle = "修改專案監控設定";
         CurrentRecord = ProjectSetupDtoMapper.ToModel(result.Data);
         dirtyTracker.Capture(CurrentRecord);
+        formLoad.Complete(load);
+    }
+
+    /// <summary>
+    /// 「複製」：以這一筆為範本開新增視窗，改完按「儲存」才建立（每一筆都要有，CopyRecordConventionTests 守門）。
+    /// 名稱加「 - 複本」（RecordCopies.CopyName）、一律啟用；和修改一樣向伺服器重讀這一筆。
+    /// </summary>
+    private async Task OnCopyAsync(ProjectSetupAdapterModel record)
+    {
+        if (Reachability.BlockIfUnreachable(NotificationService))
+        {
+            return;
+        }
+
+        var load = formLoad.Begin();
+        modalTitle = $"複製專案監控設定（來源：{record.Name}）";
         modalVisible = true;
+        var result = await Api.GetAsync(record.Id);
+        if (!formLoad.IsCurrent(load))
+        {
+            return;
+        }
+
+        if (!result.Success || result.Data is null)
+        {
+            formLoad.Cancel();
+            modalVisible = false;
+            ViewNotification.Error(NotificationService, result.UserMessage());
+            await ReloadAsync();
+            return;
+        }
+
+        var source = ProjectSetupDtoMapper.ToModel(result.Data);
+        CurrentRecord = new()
+        {
+            Env = source.Env,
+            Name = RecordCopies.CopyName(source.Name, 100),
+            Client = source.Client,
+            Url = source.Url,
+            HttpMethod = source.HttpMethod,
+            RequestBody = source.RequestBody,
+            UseHongtuSignature = source.UseHongtuSignature,
+            Server = source.Server,
+            Db = source.Db,
+            DbType = source.DbType,
+            Description = source.Description,
+            IsEnabled = true,
+        };
+        isNewRecordMode = true;
+        // ⚠️ 必須是讀完前的最後一步：範本內容不算使用者的變更（直接取消不必確認）。
+        dirtyTracker.Capture(CurrentRecord);
+        formLoad.Complete(load);
     }
 
     /// <summary>
@@ -202,13 +332,16 @@ public partial class ProjectSetupViewView
     /// <summary>實際存檔。回傳 true 表示已完成、可以關窗；驗證失敗或使用者中止都 return false。</summary>
     private async Task<bool> SaveAsync()
     {
+        // 讀取中「儲存」已停用、已存檔等關窗時也停用；萬一還是走到這裡，不存、窗留著。
+        if (formLoad.IsLoading || saveFeedback.IsSaving)
+        {
+            return false;
+        }
+
         if (LocalEditContext is not null && await LocalEditContext.ValidateAsync() == false) // .NET 11：Validate() 已過時，ValidateAsync 也會跑非同步驗證
         {
-            foreach (var error in LocalEditContext.GetValidationMessages())
-            {
-                ViewNotification.ValidationError(NotificationService, error);
-            }
-
+            // 不論錯幾個欄位只跳一則（各欄位原因已在欄位下方）。
+            ViewNotification.ValidationErrors(NotificationService, [.. LocalEditContext.GetValidationMessages()]);
             return false;
         }
 
@@ -231,18 +364,44 @@ public partial class ProjectSetupViewView
             return false;
         }
 
-        var result = isNewRecordMode
-            ? await Api.CreateAsync(dto)
-            : await Api.UpdateAsync(CurrentRecord.Id, dto);
+        // 送出期間「儲存」轉圈、不能再按（FormSaveFeedback）。
+        VerifyRecordResult result;
+        int savedId = CurrentRecord.Id;
+        if (isNewRecordMode)
+        {
+            (result, var created) = await saveFeedback.WhileSavingAsync(StateHasChanged, () => Api.CreateReturningAsync(dto));
+            savedId = created?.Id ?? 0;
+        }
+        else
+        {
+            result = await saveFeedback.WhileSavingAsync(StateHasChanged, () => Api.UpdateAsync(CurrentRecord.Id, dto));
+        }
+
         if (!result.Success)
         {
+            // 別人在開窗後改過這一筆：窗不關，問要不要載入最新資料，你改的欄位保留（StaleEditFlow）。
+            if (StaleEditFlow.IsStale(result))
+            {
+                if (await StaleEditFlow.ReloadAsync(ModalService, NotificationService, Logger, result.Message, CurrentRecord,
+                        async () => StaleLatest.From(await Api.GetAsync(CurrentRecord.Id), ProjectSetupDtoMapper.ToModel),
+                        dirtyTracker.Rebase, FieldLabels) is { } merged)
+                {
+                    CurrentRecord = merged;
+                }
+
+                return false;
+            }
+
             ViewNotification.Error(NotificationService, result.Message);
             return false;
         }
 
-        ViewNotification.Warning(NotificationService, isNewRecordMode ? "新增成功" : "修改成功");
-        await ReloadAsync();
+        ViewNotification.Success(NotificationService, isNewRecordMode ? "新增成功" : "修改成功");
         dirtyTracker.Clear();
+
+        // 存檔成功直接關窗，結果由右下角提示卡告知；清單在背景重讀（失敗時 ReloadAsync 自己會顯示錯誤），讀回來後剛存的那一列淡綠。
+        _ = ReloadAsync();
+        _ = saveFeedback.HighlightAsync(savedId, () => InvokeAsync(StateHasChanged));
         return true;
     }
 
@@ -250,11 +409,26 @@ public partial class ProjectSetupViewView
     private async Task OnModalCancelHandleAsync(MouseEventArgs args)
     {
         modalVisible = true;
+        if (formLoad.IsLoading)
+        {
+            // 讀取中關窗：還沒有任何輸入，不必問；之後回來的資料丟掉。
+            formLoad.Cancel();
+            modalVisible = false;
+            return;
+        }
+
         modalVisible = await FormModalFlow.ConfirmCloseAsync(ModalService, dirtyTracker.IsDirty(CurrentRecord));
         if (modalVisible == false)
         {
             dirtyTracker.Clear();
         }
+    }
+
+    /// <summary>換頁前使用者選了「放棄變更」（UnsavedChangesGuard）：關窗、清掉快照。</summary>
+    private void DiscardForNavigation()
+    {
+        modalVisible = false;
+        dirtyTracker.Clear();
     }
 
     public void OnEditContestChanged(EditContext context) => LocalEditContext = context;
@@ -283,12 +457,21 @@ public partial class ProjectSetupViewView
     {
         try
         {
-            if (!await ConfirmDialog.AskSoftDeleteRecordAsync(ModalService))
+            if (!await ConfirmDialog.AskSoftDeleteRecordAsync(ModalService, record.Name))
             {
                 return;
             }
 
-            await ShowResultAsync(await Api.DeleteAsync(record.Id), "刪除成功");
+            var result = await Api.DeleteAsync(record.Id);
+            if (!result.Success)
+            {
+                ViewNotification.Error(NotificationService, result.Message);
+                return;
+            }
+
+            ViewNotification.Deleted(NotificationService, $"已刪除「{record.Name}」",
+                DeleteUndo.For([record.Id], Api.RestoreAsync, () => ReloadAsync(), NotificationService, Logger));
+            await ReloadAsync();
         }
         catch (Exception ex)
         {
@@ -308,10 +491,10 @@ public partial class ProjectSetupViewView
                 return;
             }
 
-            batchDeleting = true;
             var outcome = await BatchDelete.RunAsync(items, x => x.Id.ToString(), x => x.Name,
-                x => Api.DeleteAsync(x.Id), Logger);
-            BatchDelete.Notify(NotificationService, outcome);
+                x => Api.DeleteAsync(x.Id), Logger, batchDelete);
+            BatchDelete.Notify(NotificationService, outcome,
+                DeleteUndo.For(outcome.DeletedFrom(items).Select(x => x.Id).ToList(), Api.RestoreAsync, () => ReloadAsync(), NotificationService, Logger));
             await ReloadAsync();
         }
         catch (Exception ex)
@@ -321,7 +504,34 @@ public partial class ProjectSetupViewView
         }
         finally
         {
-            batchDeleting = false;
+            batchDelete.Finish();
+        }
+    }
+
+    /// <summary>「還原選取」：已刪除清單逐筆呼叫還原 API（規則與稽核同單筆還原）。</summary>
+    private async Task OnBatchRestoreAsync()
+    {
+        try
+        {
+            var items = selectedRows.ToList();
+            if (items.Count == 0 || !await BatchRestore.AskAsync(ModalService, items.Select(x => x.Name).ToList()))
+            {
+                return;
+            }
+
+            var outcome = await BatchRestore.RunAsync(items, x => x.Id.ToString(), x => x.Name,
+                x => Api.RestoreAsync(x.Id), Logger, batchDelete);
+            BatchRestore.Notify(NotificationService, outcome);
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Unhandled exception while batch restoring projectSetup.");
+            ViewNotification.UnexpectedError(NotificationService, "還原專案監控設定時發生未預期的錯誤，請稍後再試或聯絡系統管理員。", ex);
+        }
+        finally
+        {
+            batchDelete.Finish();
         }
     }
 
@@ -347,7 +557,7 @@ public partial class ProjectSetupViewView
     {
         try
         {
-            if (!await ConfirmDialog.AskDestructiveAsync(ModalService, "永久刪除", $"永久刪除「{record.Name}」後無法復原。確定要永久刪除嗎？", "永久刪除"))
+            if (!await ConfirmDialog.AskIrreversibleAsync(ModalService, "永久刪除", $"永久刪除「{record.Name}」後無法復原。確定要永久刪除嗎？", "永久刪除", record.Name))
             {
                 return;
             }
@@ -369,7 +579,7 @@ public partial class ProjectSetupViewView
             return;
         }
 
-        ViewNotification.Warning(NotificationService, successMessage);
+        ViewNotification.Success(NotificationService, successMessage);
         await ReloadAsync();
     }
 }

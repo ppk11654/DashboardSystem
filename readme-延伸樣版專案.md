@@ -2,7 +2,16 @@
 
 本專案（`NET10-Blazor-Starter`）採用 **「上游開源樣板 → 本機/GitHub 客製範本 → 下游衍生專案」** 的三層架構。
 
-為了讓所有衍生專案能透過 **SyncBackPro** 直接實體覆蓋更新，`.template.config/template.json` 已透過自訂符號（`slnFileName`）設定精準更名規則：建立新專案時，**僅將外層專案資料夾、方案檔（`OrderSystem.slnx`）與 `.vscode/tasks.json` 內的方案路徑更名為新專案名稱**，而 `src/MyProject/` 目錄結構、所有子專案（`MyProject.*.csproj`）以及內部 `.cs`、`.razor` 程式碼與命名空間皆**100% 保留原名**，確保編譯零錯誤且同步路徑完全對齊。
+```text
+上游開源樣板
+    └─ git fetch / merge → NET10-Blazor-Starter（本機/GitHub 客製範本）
+                                  ├─ dotnet new install → 本機範本快取（供新專案使用）
+                                  └─ SyncBackPro → 既有下游衍生專案
+```
+
+換句話說，上游更新先進入本專案；既有下游專案則以 **SyncBackPro** 從本專案同步更新。更新順序與各階段的用途見第三節。
+
+為了讓所有衍生專案能透過 **SyncBackPro** 直接實體覆蓋更新，`.template.config/template.json` 已透過自訂符號（`slnFileName`）設定更名規則：建立新專案時，外層專案資料夾、方案檔（例如 `ExampleSystem.slnx`）與 `.vscode/tasks.json` 內的方案路徑會使用新名稱；`src/MyProject/` 目錄、子專案檔名（`MyProject.*.csproj`）、程式碼與命名空間則保留 `MyProject.*`。本文的 `ExampleSystem` 僅為虛構範例名稱。
 
 ---
 
@@ -36,7 +45,7 @@ dotnet new install D:\Projects-Git\NET10-Blazor-Starter\ --force
 
 ---
 
-## 🚀 二、 建立新衍生專案（以 `D:\Projects-Git\OrderSystem` 為例）
+## 🚀 二、 建立新衍生專案（以下以 `ExampleSystem` 示範）
 
 可任選以下三種方式建立新專案，三者共用同一套範本引擎：
 
@@ -44,34 +53,32 @@ dotnet new install D:\Projects-Git\NET10-Blazor-Starter\ --force
 
 ```powershell
 cd D:\Projects-Git
-dotnet new net10-blazor -n OrderSystem
+dotnet new net10-blazor -n ExampleSystem
 ```
 
 ### B：透過 Visual Studio 2026 建立
 
 1. 開啟 Visual Studio 2026 → **建立新專案**。
 2. 搜尋 `NET10 Blazor` 或 `net10-blazor`，選擇 **NET10 Blazor Starter Template**。
-3. 專案名稱輸入 `OrderSystem`，位置選擇 `D:\Projects-Git\` 後建立。
+3. 專案名稱輸入 `ExampleSystem`，位置選擇 `D:\Projects-Git\` 後建立。
 
 ### C：透過 VS Code 建立（需安裝 C# Dev Kit）
 
 1. 按下 `Ctrl`+`Shift`+`P` → 執行 **`.NET: New Project...`**。
-2. 選擇 **NET10 Blazor Starter Template**，存放目錄務必改選 `D:\Projects-Git`，輸入專案名稱 `OrderSystem`。
+2. 選擇 **NET10 Blazor Starter Template**，存放目錄務必改選 `D:\Projects-Git`，輸入專案名稱 `ExampleSystem`。
 
-* **驗證方式**：檢查 `D:\Projects-Git\OrderSystem\src\MyProject\` 目錄，確認方案檔已自動更名為 `OrderSystem.slnx`、子專案維持 `MyProject.Web.csproj` 等，且 `.vscode\tasks.json` 已自動指向 `OrderSystem.slnx`。執行 `dotnet build .\OrderSystem\src\MyProject\OrderSystem.slnx` 可 0 錯誤通過。
+* **驗證方式**：檢查 `D:\Projects-Git\ExampleSystem\src\MyProject\`，確認方案檔已自動更名為 `ExampleSystem.slnx`、子專案維持 `MyProject.Web.csproj` 等，且 `.vscode\tasks.json` 已指向 `ExampleSystem.slnx`。執行 `dotnet build .\ExampleSystem\src\MyProject\ExampleSystem.slnx`，確認建置通過。
 * **新專案設定檔的外部資源路徑修改**：
   建立新專案後，`src\MyProject\MyProject.Web\appsettings.json` 中的 `SystemSettings` 區塊是**每個下游專案必須自行建立及修改**的設定，因為 `appsettings*.json` 已列入 SyncBackPro 排除清單，不會被範本同步覆蓋。
 
   主要修改項目：
 
-  | 區塊 | 屬性 | 說明 |
-  | --- | --- | --- |
-  | `SystemSettings.ExternalFileSystem` | `DatabasePath`、`DownloadPath`、`UploadPath`、`ProjectFilePath`、`ExceptionPath`、`TokenUsagePath`、`AiCallLogPath`、`AiAgentConversationPath`、`AuditContentPath`、`DataProtectionKeyPath`、`BackupPath`、`AuditKeyPath` | 12 個資料目錄，預設為 `C:\temp\MyProject\...`，⚠️【正式必改】，改為該專案的實際資料夾 |
-  | `SystemSettings.SystemInformation` | `SystemName`、`SystemDescription`、`SystemVersion` | 系統名稱、說明與版本（唯一版本來源，格式 `Major.Minor.Patch (YYYY/MM/DD)`） |
-  | `NLog` | `BasePath` | 日誌根目錄，⚠️【正式必改】 |
-  | `AllowedHosts` | — | 允許的主機名稱，⚠️【正式必改】 |
-  | `BootstrapSettings` | `SupportEmail`、`SupportPassword`、`SupportAccount`、`SupportName` | 內建管理員設定，`SupportPassword` 為 🔒【機密】 |
-  | `JwtSettings` | `SigningKey`、`Issuer`、`Audience`、`AccessTokenMinutes` | Web API 權杖設定，`SigningKey` 為 🔒【機密】 |
+  - `SystemSettings.ExternalFileSystem`：將 12 個資料路徑（資料庫、上下載、日誌、備份、資料保護金鑰等）改成該專案實際使用的資料夾。預設路徑是 `C:\temp\MyProject\...`，正式環境必須修改。
+  - `SystemSettings.SystemInformation`：設定系統名稱、說明與版本；版本格式為 `Major.Minor.Patch (YYYY/MM/DD)`。
+  - `NLog:BasePath`：設定日誌根目錄，正式環境必須修改。
+  - `AllowedHosts`：設定允許的主機名稱，正式環境必須修改。
+  - `BootstrapSettings`：設定內建管理員資料；`SupportPassword` 是機密值。
+  - `JwtSettings`：設定 Web API 權杖；`SigningKey` 是機密值。
 
   正式環境的機密值（如 `SupportPassword`、`SigningKey`）請透過環境變數提供，不要寫進 json 檔；開發機可用 User Secrets。
 
@@ -91,9 +98,11 @@ cd D:\Projects-Git\NET10-Blazor-Starter
 # 1. 拉取上游最新變更
 git fetch upstream
 
-# 2. 合併至本機 main 分支（.gitattributes 會自動保護 template.json 不被覆蓋）
-# ※ 若為非 Fork 建立之倉庫，首次合併請改用：git merge upstream/main --allow-unrelated-histories
+# 2. 合併上游 main（.gitattributes 會保護 template.json）
 git merge upstream/main
+
+# 若兩個倉庫的 Git 歷史無關，首次合併改用：
+# git merge upstream/main --allow-unrelated-histories
 
 # 3. 驗證編譯與品質關卡（Quality Gate）
 pwsh -NoProfile -File .\scripts\Invoke-QualityGate.ps1
@@ -112,31 +121,31 @@ dotnet new install D:\Projects-Git\NET10-Blazor-Starter\ --force
 
 * **驗證方式**：終端機提示範本已成功更新安裝，確保之後建立的新專案直接套用最新程式碼。
 
-### 📡 階段 3：專案以有客製進行了若樣版有更新 : 透過 SyncBackPro 同步更新既有下游專案（OrderSystem）
+### 📡 階段 3：同步更新既有下游衍生專案（有下游專案時執行）
 
-使用 **SyncBackPro** 執行單向鏡像/覆蓋同步（從 `NET10-Blazor-Starter` 推播至 `OrderSystem`）：
+只有已建立下游衍生專案時才需要這一步。以下仍以 `ExampleSystem` 為例，使用 **SyncBackPro** 單向同步範本程式至下游專案：
 
 1. **資料夾對應設定（Profile）**：
    * **來源（Source）**：`D:\Projects-Git\NET10-Blazor-Starter\src\MyProject\`
-   * **目標（Destination）**：`D:\Projects-Git\OrderSystem\src\MyProject\`
+   * **目標（Destination）**：`D:\Projects-Git\ExampleSystem\src\MyProject\`
 
 2. **必須設定的排除清單（Filters / Exclude）**：
-   為避免覆蓋掉 `OrderSystem` 專屬的方案檔、環境設定與業務模組，請在 SyncBackPro 排除以下項目：
+   為避免覆蓋下游專案的方案檔、環境設定與業務模組，請在 SyncBackPro 排除以下項目：
    * 編譯與版控暫存：`\.git\`, `\.vs\`, `\bin\`, `\obj\`, `\TestResults\`
-   * 方案定義檔：`*.slnx`（避免蓋掉 `OrderSystem.slnx`）
-   * 環境與業務專屬目錄：`appsettings*.json`、以及 `OrderSystem` 自行新增的業務資料夾（例如 `\Features\`, `\Modules\`）
+   * 方案定義檔：`*.slnx`（保留下游專案自己的方案名稱）
+   * 環境與業務專屬內容：`appsettings*.json`，以及下游自行新增的業務資料夾（例如 `\Features\`、`\Modules\`）
 
 3. **執行同步與驗證**：
    * 在 SyncBackPro 點擊 **模擬執行（Simulate）** 確認預計覆蓋的檔案清單無誤後，點擊 **執行（Run）**。
-   * 切換至 `D:\Projects-Git\OrderSystem\` 執行測試與編譯：
+   * 切換至 `D:\Projects-Git\ExampleSystem\` 執行測試與編譯：
 
      ```powershell
-     cd D:\Projects-Git\OrderSystem
-     dotnet build .\src\MyProject\OrderSystem.slnx
+     cd D:\Projects-Git\ExampleSystem
+     dotnet build .\src\MyProject\ExampleSystem.slnx
      git status
      ```
 
-   * **驗證方式**：方案建置 0 錯誤，透過 `git diff` 確認覆蓋內容無誤後，在 `OrderSystem` 建立一筆 Commit（例如 `git commit -am "Sync template updates from upstream"`）即完成同步。
+   * **驗證方式**：方案建置通過後，以 `git diff` 檢查同步內容，再提交變更。先用 `git add -A` 收入新增檔案，再執行 `git commit -m "Sync template updates from upstream"`。
 
 ---
 

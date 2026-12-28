@@ -107,12 +107,15 @@
     --app-ok: #389e0d;
     --app-ok-bg: #f6ffed;
     --app-ok-line: #b7eb8f;
+    --app-ok-flash: #d9f7be; /* 存檔後清單列的淡綠標示（.row-just-saved）；不透明，疊在粉色列底上才不會變成橄欖色 */
     --app-off: #8c8c8c;
     --app-off-bg: #fafafa;
     --app-off-line: #d9d9d9;
     --app-warn: #c77700;
     --app-warn-bg: #fff8e6;
     --app-warn-line: #ffd591;
+    --app-info: #1677ff; /* 資訊（藍）：右下角資訊提示卡（ToastHost），與 AntDesign 資訊圖示同色 */
+    --app-info-line: #91caff;
     /* 危險操作（刪除、永久刪除）的圖示按鈕；0.10.27 起從 CrudActionButton.razor.css 搬來（那裡的規則從來沒生效）。 */
     --app-danger: #b42318;
     --app-danger-strong: #cf1322;
@@ -124,6 +127,11 @@
     --app-radius-control: 14px;
     --app-radius-pill: 999px;
     --app-ease-jelly: cubic-bezier(0.2, 0.8, 0.3, 1.3);
+
+    /* ── 載入狀態（0.10.60 起）：骨架屏的底色與流光、頂端進度條，都由主色組出來 ── */
+    --app-skeleton: rgba(var(--app-accent-rgb), 0.07);
+    --app-skeleton-shine: rgba(var(--app-edge-rgb), 0.65);
+    --app-progress: var(--app-accent);
 }
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -191,6 +199,22 @@
 
 .ant-table-column-sorter {
     color: var(--app-accent-dim) !important;
+}
+
+/* 對話窗存檔後，清單上剛新增或修改的那一列淡綠色、約 3 秒褪掉（FormSaveFeedback，0.10.62 起）。
+   列底色上面那幾條規則都是 !important，動畫蓋不過 background，所以改用 inset box-shadow 疊一層綠。 */
+.ant-table-tbody > tr.ant-table-row.row-just-saved > td {
+    animation: row-just-saved 3s ease-out;
+}
+
+@keyframes row-just-saved {
+    0%, 40% {
+        box-shadow: inset 0 0 0 100vmax var(--app-ok-flash);
+    }
+
+    100% {
+        box-shadow: inset 0 0 0 100vmax transparent;
+    }
 }
 
 .ant-table-column-sorter-up.active,
@@ -398,6 +422,35 @@
     transform: none;
 }
 
+/* 處理中（0.10.65 起，ButtonBusyState）：按下超過 0.3 秒才出現，按鈕停用但維持主色、游標顯示等待，
+   圖示換成同尺寸的轉圈。要排在上面的停用規則之後（同權重，靠順序贏）。 */
+.crud-action-button.crud-action-button.is-busy,
+.toolbar-icon-button.toolbar-icon-button.is-busy {
+    color: var(--app-accent);
+    cursor: progress;
+}
+
+.action-busy-spinner {
+    width: 16px;
+    height: 16px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: action-busy-spin 0.8s linear infinite;
+}
+
+@keyframes action-busy-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .action-busy-spinner {
+        animation-duration: 2.4s;
+    }
+}
+
 /* ── 清單頁工具列與表格容器 ──
    既有 10 個檢視各自帶 .<前綴>-view-toolbar（my-user、role-view…），刻意**不**重新命名
    —— 那是純 churn、零視覺收益。新模組（scripts/New-CrudModule.ps1）一律用這一組共用類別。
@@ -459,12 +512,31 @@
     }
 }
 
-/* ── Bootstrap 的 alert（無權限時整頁只有這一塊）── */
+/* ── Bootstrap 的 alert（頁面錯誤邊界等提示；無權限畫面 0.10.66 起改用 AccessDeniedNotice）── */
 .alert-danger {
     background-color: var(--app-tint) !important;
     border-color: var(--app-line) !important;
     border-radius: var(--app-radius-control) !important;
     color: var(--app-error) !important;
+}
+
+/* 頁面錯誤邊界（ClientPageErrorAlert）的［重新載入］（0.10.66 起）。 */
+.page-error-actions {
+    margin-top: 10px;
+}
+
+.page-error-reload {
+    background: transparent;
+    border: 1px solid currentColor;
+    border-radius: var(--app-radius-control);
+    color: inherit;
+    cursor: pointer;
+    font-weight: 700;
+    padding: 4px 14px;
+}
+
+.page-error-reload:hover {
+    background: var(--app-line);
 }
 
 /* 浮層（AntContainer）錯誤邊界的提示：浮層本身已無法渲染，改成固定在畫面底部的一條（0.9.77）。
@@ -490,5 +562,199 @@
     .toolbar-icon-button.toolbar-icon-button:focus-visible,
     .toolbar-icon-button.toolbar-icon-button:active {
         transform: none !important;
+    }
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+   載入狀態（0.10.60 起，使用者 2026/12/11 決定）
+   骨架屏（TableSkeleton、FormSkeleton、ShellSkeleton）與頂端細進度條（ClientTopProgress）。
+   這幾個是本專案自己的元件（不是 AntDesign 浮層），在頁面與對話窗裡都用同一份，所以集中寫在這裡。
+   骨架與進度條都經 DelayedContent／ClientTopProgress 延遲 200 毫秒才出現，網路快時看不到。
+   ══════════════════════════════════════════════════════════════════════ */
+
+.app-skeleton-bar {
+    display: block;
+    height: 0.85rem;
+    width: var(--app-skeleton-width, 100%);
+    border-radius: var(--app-radius-pill);
+    background: linear-gradient(90deg, var(--app-skeleton) 25%, var(--app-skeleton-shine) 37%, var(--app-skeleton) 63%);
+    background-size: 400% 100%;
+    animation: app-skeleton-shine 1.4s ease infinite;
+}
+
+@keyframes app-skeleton-shine {
+    0% {
+        background-position: 100% 50%;
+    }
+
+    100% {
+        background-position: 0 50%;
+    }
+}
+
+.app-skeleton-table {
+    display: flex;
+    flex-direction: column;
+    gap: 1.1rem;
+    padding: 1rem 0.5rem;
+}
+
+.app-skeleton-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(4rem, 1fr));
+    gap: 1.25rem;
+    align-items: center;
+}
+
+.app-skeleton-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.25rem 1.5rem;
+    padding: 0.5rem 0;
+}
+
+.app-skeleton-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+}
+
+.app-skeleton-label {
+    width: 35%;
+    height: 0.75rem;
+}
+
+.app-skeleton-input {
+    height: 2.25rem;
+    border-radius: var(--app-radius-control);
+}
+
+@media (max-width: 640.98px) {
+    .app-skeleton-form {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* 版面骨架：位置對齊 ClientMainLayout（左側選單 300px、上方列 4.5rem；窄畫面選單在上方）。 */
+.app-shell-skeleton {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    background: var(--app-page);
+}
+
+.app-shell-skeleton-rail {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: 1.25rem 1.25rem;
+    background: var(--app-rail);
+}
+
+.app-shell-skeleton-rail .app-skeleton-bar {
+    --app-skeleton: rgba(var(--app-edge-rgb), 0.10);
+    --app-skeleton-shine: rgba(var(--app-edge-rgb), 0.22);
+}
+
+.app-shell-skeleton-brand {
+    height: 2rem;
+    width: 70%;
+    margin-bottom: 0.75rem;
+}
+
+.app-shell-skeleton-menu {
+    width: 85%;
+}
+
+.app-shell-skeleton-main {
+    flex: 1;
+    min-width: 0;
+}
+
+.app-shell-skeleton-header {
+    display: flex;
+    align-items: center;
+    min-height: 4.5rem;
+    padding: 0 1.5rem;
+    border-bottom: 1px solid var(--app-line);
+}
+
+.app-shell-skeleton-title {
+    width: 12rem;
+    height: 1.1rem;
+}
+
+.app-shell-skeleton-content {
+    padding: 1.5rem;
+}
+
+.app-shell-skeleton-toolbar {
+    display: flex;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+}
+
+.app-shell-skeleton-toolbar .app-skeleton-bar {
+    width: 6rem;
+    height: 2rem;
+    border-radius: var(--app-radius-control);
+}
+
+@media (max-width: 640.98px) {
+    .app-shell-skeleton-menu:nth-child(n + 4) {
+        display: none;
+    }
+}
+
+@media (min-width: 641px) {
+    .app-shell-skeleton {
+        flex-direction: row;
+    }
+
+    .app-shell-skeleton-rail {
+        width: 300px;
+        flex-shrink: 0;
+        min-height: 100vh;
+    }
+}
+
+/* 頂端細進度條：固定在最上方，不推擠版面；請求結束就拿掉。 */
+.app-top-progress {
+    position: fixed;
+    inset: 0 0 auto 0;
+    height: 3px;
+    overflow: hidden;
+    z-index: 2000;
+    pointer-events: none;
+}
+
+.app-top-progress-bar {
+    height: 100%;
+    width: 40%;
+    background: var(--app-progress);
+    border-radius: var(--app-radius-pill);
+    animation: app-top-progress-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes app-top-progress-slide {
+    0% {
+        transform: translateX(-100%);
+    }
+
+    100% {
+        transform: translateX(250%);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .app-skeleton-bar {
+        animation: none;
+        background: var(--app-skeleton);
+    }
+
+    .app-top-progress-bar {
+        animation: none;
+        width: 100%;
+        opacity: 0.6;
     }
 }

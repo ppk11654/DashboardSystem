@@ -65,7 +65,7 @@ public static class SystemReportRules
     private sealed record HealthText(string Title, string IfIgnored, string HowToFix, string AfterFix, string? Route, bool YellowOnly = false);
 
     /// <summary>
-    /// 健康檢查的項目 → 文字。Host（磁碟）與 ScheduledJobs 不在這裡：容量與排程有自己更細的規則。
+    /// 健康檢查的項目 → 文字。Disk（磁碟空間）與 ScheduledJobs 不在這裡：容量（CAP-VOLUME）與排程有自己更細的規則。
     /// 寄信與 LLM API 在不花錢模式不檢查。
     /// </summary>
     private static readonly Dictionary<string, HealthText> HealthTexts = new(StringComparer.Ordinal)
@@ -82,6 +82,18 @@ public static class SystemReportRules
             "檢查設定檔的 JwtSettings（正式環境要換掉開發用的簽章金鑰，長度至少 32 字元）。", "健康檢查的「身分驗證」恢復綠燈。", "/system-health"),
         ["FileSystem"] = new("有資料目錄不存在或無法寫入", "附件、備份、例外堆疊等檔案會寫入失敗。",
             "到「系統健康監控」看是哪個目錄，建立目錄並給網站帳號寫入權限。", "健康檢查的「檔案系統」恢復綠燈。", "/system-health"),
+        ["Cpu"] = new("主機 CPU 使用率偏高", "畫面與 API 變慢，排程作業與備份可能逾時。",
+            "到「系統健康監控」看 CPU 平均；再到主機的工作管理員找出佔用 CPU 的程式，長期偏高要加 CPU 或分散工作。", "健康檢查的「CPU」恢復綠燈。", "/system-health"),
+        ["Memory"] = new("主機可用記憶體不足", "系統改用磁碟分頁，整台主機變慢；嚴重時網站可能被系統終止。",
+            "到「系統健康監控」看記憶體用量；再到主機找出佔用記憶體的程式，長期不足要加記憶體。", "健康檢查的「記憶體」恢復綠燈。", "/system-health"),
+        ["OsEvents"] = new("主機的事件記錄有需要注意的事件", "網站當掉、主機不正常關機或硬碟錯誤，可能再次中斷服務或損壞資料。",
+            "到「系統健康監控」的「最近 7 天的作業系統事件」看是哪一類；網站當掉看例外紀錄與日誌檔，硬碟錯誤要儘快備份並檢查硬碟，不正常關機要查電源與主機狀態。", "健康檢查的「作業系統事件」恢復綠燈（嚴重事件 24 小時後、其他 7 天後不再計入）。", "/system-health"),
+        ["Restarts"] = new("網站最近常重新啟動", "重新啟動時使用者會被中斷、排程作業會中止；沒有正常關閉通常是當掉或被強制結束。",
+            "到「系統健康監控」看「作業系統事件」與「系統例外紀錄」找原因；啟動太頻繁時，檢查 IIS 應用程式集區的回收設定與記憶體上限。", "健康檢查的「網站重啟」恢復綠燈（24 小時後不再計入）。", "/system-health"),
+        ["Runtime"] = new("主機的 .NET 執行環境比網站建置時的版本舊", "舊版執行環境可能有已經公告修補的安全弱點。",
+            "在主機安裝健康檢查寫的版本以上的 .NET 執行環境（IIS 是 ASP.NET Core Hosting Bundle），裝完重新啟動網站。", "健康檢查的「執行環境版本」恢復綠燈。", "/system-health"),
+        ["Certificate"] = new("網站的 HTTPS 憑證快到期或無效", "憑證過期或無效時，所有使用者的瀏覽器都會擋下網站，形同停機。",
+            "向憑證供應商續約或重新申請，並在 IIS 的站台繫結換上新憑證。", "健康檢查的「HTTPS 憑證」恢復綠燈。", "/system-health"),
         ["Security"] = new("正式環境開啟了開發用的功能", "Swagger 或錯誤細節對外公開，會洩漏系統內部資訊。",
             "在 appsettings.Production.json 關閉 Swagger 與錯誤細節。", "健康檢查的「安全設定」恢復綠燈。", "/system-health", YellowOnly: true),
         ["Cache"] = new("快取服務異常", "登入狀態、流量限制等功能可能不正常，畫面變慢。",

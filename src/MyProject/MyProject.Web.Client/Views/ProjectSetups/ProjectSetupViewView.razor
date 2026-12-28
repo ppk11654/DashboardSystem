@@ -4,9 +4,7 @@
 }
 else if (string.IsNullOrEmpty(RoleMessage) == false)
 {
-    <div class="alert alert-danger" role="alert">
-        @RoleMessage
-    </div>
+    <AccessDeniedNotice />
 }
 else
 {
@@ -25,8 +23,15 @@ else
                 @if (!showDeleted)
                 {
                     <RequirePermission Page="@MagicObjectHelper.角色_專案監控設定" Action="@PermissionActions.Delete">
-                        <BatchDeleteButton Count="@selectedRows.Count()" Busy="@batchDeleting"
+                        <BatchDeleteButton Count="@selectedRows.Count()" Progress="@batchDelete"
                                            OnClick="@(async () => await OnBatchDeleteAsync())" />
+                    </RequirePermission>
+                }
+                else
+                {
+                    <RequirePermission Page="@MagicObjectHelper.角色_專案監控設定" Action="@PermissionActions.Delete">
+                        <BatchDeleteButton Restore="true" Count="@selectedRows.Count()" Progress="@batchDelete"
+                                           OnClick="@(async () => await OnBatchRestoreAsync())" />
                     </RequirePermission>
                 }
                 <RequirePermission Page="@MagicObjectHelper.角色_專案監控設定" Action="@PermissionActions.Delete">
@@ -53,26 +58,28 @@ else
                 加欄位時一起加 Width 並更新 ScrollX，見 docs/architecture/介面視覺設計規範.md §4.2。
             *@
             <Table TItem="ProjectSetupAdapterModel"
-                   ScrollX="2110"
+                   ScrollX="2140"
                    RemoteDataSource="true"
                    DataSource="@records"
+                   RowClassName="SavedRowClass"
+                   EmptyTemplate="@LoadingPlaceholders.TableFirstLoad(hasLoaded)"
                    OnChange="OnTableChange"
                    @bind-PageIndex="_pageIndex"
                    @bind-PageSize="_pageSize"
                    @bind-Total="_total"
                    @bind-SelectedRows="selectedRows">
-                @* 勾選後可「刪除選取」；已刪除的資料不可勾選。 *@
+                @* 勾選後可「刪除選取」；已刪除的資料勾選後可「還原選取」（勾選欄一直都在，切換時不增減欄位）。 *@
                 @*
                     ⚠️ 勾選欄不可包在 <RequirePermission> 裡（0.9.150）：AntDesign 會讓第 3 列起的欄位序號錯位，
                     右側固定的操作欄讀到沒寬度的欄而丟 ArgumentNullException，整頁空白。權限改在 canDelete 判斷
                     （與 RequirePermission 同一份規則 PermissionRules.CanAccessAction），見 BatchDeleteConventionTests。
                 *@
-                @if (!showDeleted && canDelete)
+                @if (canDelete)
                 {
                     <Selection Width="50" />
                 }
-                <Column TData="string" DataIndex="@nameof(ProjectSetupAdapterModel.Env)" Title="環境" Width="110" Ellipsis Sortable />
-                <Column TData="string" DataIndex="@nameof(ProjectSetupAdapterModel.Name)" Title="名稱" Width="170" Ellipsis Sortable />
+                <Column TData="string" DataIndex="@nameof(ProjectSetupAdapterModel.Env)" Title="環境" Width="110" Ellipsis Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(ProjectSetupAdapterModel.Env), DefaultSort)" />
+                <Column TData="string" DataIndex="@nameof(ProjectSetupAdapterModel.Name)" Title="名稱" Width="170" Ellipsis Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(ProjectSetupAdapterModel.Name), DefaultSort)" />
                 <Column TData="string" DataIndex="@nameof(ProjectSetupAdapterModel.Client)" Title="顯示標籤" Width="190" Ellipsis />
                 <Column TData="string" DataIndex="@nameof(ProjectSetupAdapterModel.Url)" Title="網站 URL" Width="300" Ellipsis />
                 <Column TData="string" DataIndex="@nameof(ProjectSetupAdapterModel.HttpMethod)" Title="HTTP Method" Width="120" Ellipsis />
@@ -80,7 +87,7 @@ else
                 <Column TData="string" DataIndex="@nameof(ProjectSetupAdapterModel.Db)" Title="資料庫名稱" Width="170" Ellipsis />
                 <Column TData="string" DataIndex="@nameof(ProjectSetupAdapterModel.DbType)" Title="資料庫類型" Width="130" Ellipsis />
                 <Column TData="string" DataIndex="@nameof(ProjectSetupAdapterModel.Description)" Title="描述" Width="200" Ellipsis />
-                <Column TData="bool" DataIndex="@nameof(ProjectSetupAdapterModel.IsEnabled)" Title="啟用狀態" Width="110" Sortable>
+                <Column TData="bool" DataIndex="@nameof(ProjectSetupAdapterModel.IsEnabled)" Title="啟用狀態" Width="110" Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(ProjectSetupAdapterModel.IsEnabled), DefaultSort)">
                     @* 有修改權限時點標籤直接切換（停用先確認）；已刪除的資料不可點。 *@
                     @if (showDeleted)
                     {
@@ -100,14 +107,14 @@ else
                         </RequirePermission>
                     }
                 </Column>
-                @* 時間格式明確指定為伺服器那一套（ClientCulture.DateTimeFormat），否則瀏覽器內建的 zh-TW 會顯示成「上午9:00:00」。 *@
-                <Column TData="DateTime" DataIndex="@nameof(ProjectSetupAdapterModel.UpdatedAt)" Title="更新時間" Width="210" Sortable DefaultSortOrder="SortDirection.Descending" Format="@ClientCulture.DateTimeFormat" />
+                @* 時間格式一律用 DisplayFormats（全站橫線 ISO、24 小時制），不依賴瀏覽器的語系。 *@
+                <Column TData="DateTime" DataIndex="@nameof(ProjectSetupAdapterModel.UpdatedAt)" Title="更新時間" Width="210" Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(ProjectSetupAdapterModel.UpdatedAt), DefaultSort)" Format="@DisplayFormats.DateTime" />
                 @if (showDeleted)
                 {
-                    <Column TData="DateTime?" DataIndex="@nameof(ProjectSetupAdapterModel.DeletedAt)" Title="刪除時間" Width="210" Format="@ClientCulture.DateTimeFormat" />
+                    <Column TData="DateTime?" DataIndex="@nameof(ProjectSetupAdapterModel.DeletedAt)" Title="刪除時間" Width="210" Format="@DisplayFormats.DateTime" />
                     <Column TData="string" DataIndex="@nameof(ProjectSetupAdapterModel.DeletedBy)" Title="刪除者" Width="120" Ellipsis />
                 }
-                <ActionColumn Fixed="ColumnFixPlacement.Right" Title="操作" Width="140">
+                <ActionColumn Fixed="ColumnFixPlacement.Right" Title="操作" Width="170">
                     <Space>
                         @if (showDeleted)
                         {
@@ -128,6 +135,11 @@ else
                                     <CrudActionButton Title="修改" Icon="edit" OnClick="@(async () => await OnEditAsync(context))" />
                                 </SpaceItem>
                             </RequirePermission>
+                            <RequirePermission Page="@MagicObjectHelper.角色_專案監控設定" Action="@PermissionActions.Create">
+                                <SpaceItem>
+                                    <CrudActionButton Title="複製" Icon="content_copy" OnClick="@(async () => await OnCopyAsync(context))" />
+                                </SpaceItem>
+                            </RequirePermission>
                             <RequirePermission Page="@MagicObjectHelper.角色_專案監控設定" Action="@PermissionActions.Delete">
                                 <SpaceItem>
                                     <CrudActionButton Title="刪除" Icon="delete" Danger OnClick="@(async () => await OnDeleteAsync(context))" />
@@ -145,84 +157,92 @@ else
         大量資料輸入對話窗，規範見 docs/architecture/對話窗 UI 設計規範.md：Class 一定要有 form-modal；
         EditForm／form 上絕不可掛鍵盤事件；不適合 2 欄的欄位加 Class="form-field-full"（FormModalConventionTests、ModalKeyboardConventionTests 守門）。
     *@
-    <Modal Title="@modalTitle"
+    @* 換頁攔截：視窗開著而且有未儲存的變更時，返回鍵、側邊選單先問；關分頁出瀏覽器提示（UnsavedChangesGuard）。 *@
+    <UnsavedChangesGuard IsDirty="@(() => modalVisible && !formLoad.IsLoading && dirtyTracker.IsDirty(CurrentRecord))" OnDiscard="DiscardForNavigation" />
+
+    <Modal TitleTemplate="@DialogHelpButton.Title(modalTitle, "新增／修改視窗")"
            Class="form-modal"
            @bind-Visible="@modalVisible"
            Keyboard="true"
            MaskClosable="false"
            OkText="@("儲存")"
+           OkButtonProps="@(new ButtonProps { Disabled = formLoad.IsLoading })"
+           ConfirmLoading="@saveFeedback.IsSaving"
            CancelText="@("取消")"
            OnOk="OnModalOKHandleAsync"
            OnCancel="OnModalCancelHandleAsync">
-        <EditForm Model="@CurrentRecord" Context="editContext">
-            <DataAnnotationsValidator />
-            <ValidationSummary />
-            <InputWatcher EditContextActionChanged="OnEditContestChanged" />
+        @* 先開窗再讀資料：讀取中顯示表單骨架，表單本體讀完才渲染（FormLoading）。 *@
+        <FormLoading Loading="@formLoad.IsLoading">
+            <EditForm Model="@CurrentRecord" Context="editContext">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+                <InputWatcher EditContextActionChanged="OnEditContestChanged" />
 
-            <AntDesign.Form TModel="ProjectSetupAdapterModel" Model="@CurrentRecord" Layout="FormLayout.Vertical" Context="formContext">
-                <FormSection Title="網站與專案">
-                    <FormItem Label="環境" Required>
-                        <Input @bind-Value="CurrentRecord.Env" Placeholder="例如 production、staging" />
-                        <ValidationMessage For="() => CurrentRecord.Env" />
-                    </FormItem>
-                    <FormItem Label="名稱" Required>
-                        <Input @bind-Value="CurrentRecord.Name" Placeholder="請輸入名稱" />
-                        <ValidationMessage For="() => CurrentRecord.Name" />
-                        @* 同環境名稱是否已被使用：離開欄位後就檢查，不必等按儲存（.NET 11 的非同步表單驗證）。 *@
-                        <AsyncFieldCheck For="() => CurrentRecord.Name" Check="CheckNameAvailableAsync" SaveContext="editContext" />
-                    </FormItem>
-                    <FormItem Label="顯示標籤" Required>
-                        <Input @bind-Value="CurrentRecord.Client" Placeholder="例如 LK · Production" />
-                        <ValidationMessage For="() => CurrentRecord.Client" />
-                    </FormItem>
-                    <FormItem Label="網站 URL" Required Class="form-field-full">
-                        <Input @bind-Value="CurrentRecord.Url" Placeholder="https://example.com/login" />
-                        <ValidationMessage For="() => CurrentRecord.Url" />
-                    </FormItem>
-                    <FormItem Label="HTTP Method" Required>
-                        <Select TItem="string" TItemValue="string" @bind-Value="CurrentRecord.HttpMethod" Style="width: 100%;">
-                            <SelectOption TItemValue="string" TItem="string" Value="@("GET")" Label="GET" />
-                            <SelectOption TItemValue="string" TItem="string" Value="@("POST")" Label="POST" />
-                        </Select>
-                        <ValidationMessage For="() => CurrentRecord.HttpMethod" />
-                    </FormItem>
-                    <FormItem Label="JSON 本文" Class="form-field-full">
-                        <TextArea @bind-Value="CurrentRecord.RequestBody" Rows="4" Placeholder="POST 請求的 JSON 本文；可使用日期替換欄位" />
-                        <ValidationMessage For="() => CurrentRecord.RequestBody" />
-                    </FormItem>
-                    <FormItem Label="HongTu 簽章">
-                        <Switch @bind-Value="CurrentRecord.UseHongtuSignature" CheckedChildren="啟用" UnCheckedChildren="停用" />
-                    </FormItem>
-                </FormSection>
-                <FormSection Title="資料庫">
-                    <p class="form-section-help">HTTP API 監控可留空；填寫資料庫資訊時，三個欄位都必須完整。</p>
-                    <FormItem Label="資料庫伺服器／端點">
-                        <Input @bind-Value="CurrentRecord.Server" Placeholder="主機名稱,埠號" />
-                        <ValidationMessage For="() => CurrentRecord.Server" />
-                    </FormItem>
-                    <FormItem Label="資料庫名稱">
-                        <Input @bind-Value="CurrentRecord.Db" Placeholder="請輸入資料庫名稱" />
-                        <ValidationMessage For="() => CurrentRecord.Db" />
-                    </FormItem>
-                    <FormItem Label="資料庫類型">
-                        <Select TItem="string" TItemValue="string" @bind-Value="CurrentRecord.DbType" Style="width: 100%;">
-                            <SelectOption TItemValue="string" TItem="string" Value="@("SQL Server")" Label="SQL Server" />
-                            <SelectOption TItemValue="string" TItem="string" Value="@("Azure SQL")" Label="Azure SQL" />
-                            <SelectOption TItemValue="string" TItem="string" Value="@("SQLite")" Label="SQLite" />
-                        </Select>
-                        <ValidationMessage For="() => CurrentRecord.DbType" />
-                    </FormItem>
-                    <FormItem Label="啟用狀態">
-                        <Switch @bind-Value="CurrentRecord.IsEnabled" CheckedChildren="啟用" UnCheckedChildren="停用" />
-                    </FormItem>
-                    <FormItem Label="描述" Class="form-field-full">
-                        <TextArea @bind-Value="CurrentRecord.Description" Rows="4" Placeholder="請輸入描述" />
-                        <ValidationMessage For="() => CurrentRecord.Description" />
-                    </FormItem>
-                </FormSection>
-            </AntDesign.Form>
-        </EditForm>
-    </Modal>
+                <AntDesign.Form TModel="ProjectSetupAdapterModel" Model="@CurrentRecord" Layout="FormLayout.Vertical" Context="formContext">
+                    <FormSection Title="網站與專案">
+                        <FormItem Label="環境" Required>
+                            <Input @bind-Value="CurrentRecord.Env" Placeholder="例如 production、staging" />
+                            <ValidationMessage For="() => CurrentRecord.Env" />
+                        </FormItem>
+                        <FormItem Label="名稱" Required>
+                            <Input @bind-Value="CurrentRecord.Name" Placeholder="請輸入名稱" />
+                            <ValidationMessage For="() => CurrentRecord.Name" />
+                            @* 同環境名稱是否已被使用：離開欄位後就檢查，不必等按儲存（.NET 11 的非同步表單驗證）。 *@
+                            <AsyncFieldCheck For="() => CurrentRecord.Name" Check="CheckNameAvailableAsync" SaveContext="editContext" />
+                        </FormItem>
+                        <FormItem Label="顯示標籤" Required>
+                            <Input @bind-Value="CurrentRecord.Client" Placeholder="例如 LK · Production" />
+                            <ValidationMessage For="() => CurrentRecord.Client" />
+                        </FormItem>
+                        <FormItem Label="網站 URL" Required Class="form-field-full">
+                            <Input @bind-Value="CurrentRecord.Url" Placeholder="https://example.com/login" />
+                            <ValidationMessage For="() => CurrentRecord.Url" />
+                        </FormItem>
+                        <FormItem Label="HTTP Method" Required>
+                            <Select TItem="string" TItemValue="string" @bind-Value="CurrentRecord.HttpMethod" Style="width: 100%;">
+                                <SelectOption TItemValue="string" TItem="string" Value="@("GET")" Label="GET" />
+                                <SelectOption TItemValue="string" TItem="string" Value="@("POST")" Label="POST" />
+                            </Select>
+                            <ValidationMessage For="() => CurrentRecord.HttpMethod" />
+                        </FormItem>
+                        <FormItem Label="JSON 本文" Class="form-field-full">
+                            <TextArea @bind-Value="CurrentRecord.RequestBody" Rows="4" Placeholder="POST 請求的 JSON 本文；可使用日期替換欄位" />
+                            <ValidationMessage For="() => CurrentRecord.RequestBody" />
+                        </FormItem>
+                        <FormItem Label="HongTu 簽章">
+                            <Switch @bind-Value="CurrentRecord.UseHongtuSignature" CheckedChildren="啟用" UnCheckedChildren="停用" />
+                        </FormItem>
+                    </FormSection>
+                    <FormSection Title="資料庫">
+                        <p class="form-section-help">HTTP API 監控可留空；填寫資料庫資訊時，三個欄位都必須完整。</p>
+                        <FormItem Label="資料庫伺服器／端點">
+                            <Input @bind-Value="CurrentRecord.Server" Placeholder="主機名稱,埠號" />
+                            <ValidationMessage For="() => CurrentRecord.Server" />
+                        </FormItem>
+                        <FormItem Label="資料庫名稱">
+                            <Input @bind-Value="CurrentRecord.Db" Placeholder="請輸入資料庫名稱" />
+                            <ValidationMessage For="() => CurrentRecord.Db" />
+                        </FormItem>
+                        <FormItem Label="資料庫類型">
+                            <Select TItem="string" TItemValue="string" @bind-Value="CurrentRecord.DbType" Style="width: 100%;">
+                                <SelectOption TItemValue="string" TItem="string" Value="@("SQL Server")" Label="SQL Server" />
+                                <SelectOption TItemValue="string" TItem="string" Value="@("Azure SQL")" Label="Azure SQL" />
+                                <SelectOption TItemValue="string" TItem="string" Value="@("SQLite")" Label="SQLite" />
+                            </Select>
+                            <ValidationMessage For="() => CurrentRecord.DbType" />
+                        </FormItem>
+                        <FormItem Label="啟用狀態">
+                            <Switch @bind-Value="CurrentRecord.IsEnabled" CheckedChildren="啟用" UnCheckedChildren="停用" />
+                        </FormItem>
+                        <FormItem Label="描述" Class="form-field-full">
+                            <TextArea @bind-Value="CurrentRecord.Description" Rows="4" Placeholder="請輸入描述" />
+                            <ValidationMessage For="() => CurrentRecord.Description" />
+                        </FormItem>
+                    </FormSection>
+                            </AntDesign.Form>
+                    </EditForm>
+                </FormLoading>
+            </Modal>
 
     @* 異動歷程（0.9.173 起）：只有管理員看得到按鈕，一頁一個對話窗。 *@
     <AuditHistoryDialog @ref="historyDialog" />

@@ -3,6 +3,11 @@
 @if (!isAccessChecked)
 {
 }
+else if (!hasLoaded)
+{
+    @* 第一次讀取中：骨架（0.10.60 起）。 *@
+    <DelayedContent><FormSkeleton Fields="5" /></DelayedContent>
+}
 else if (profile is null)
 {
     <div class="alert alert-danger" role="alert">
@@ -126,7 +131,7 @@ else
             <h2 class="profile-heading">最近 @HistorySize 筆登入紀錄</h2>
             @if (logins.Count == 0)
             {
-                <div class="profile-muted">還沒有紀錄。</div>
+                <div class="profile-muted">目前沒有登入紀錄。</div>
             }
             else
             {

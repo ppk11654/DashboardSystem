@@ -27,6 +27,14 @@ public class ApiClient
     /// <summary>連不上伺服器、而且瀏覽器確定離線時的訊息（0.10.11 起；畫面另有離線提示列）。</summary>
     public const string BrowserOfflineMessage = "目前離線，請恢復連線後再試。";
 
+    /// <summary>伺服器已確定連不上（0.10.63 起，<see cref="ServerReachability"/>）：請求沒有送出就回這個訊息，不用等逾時。</summary>
+    public const string NotSentMessage = "目前無法連線到伺服器，這個操作沒有執行。";
+
+    /// <summary>連不上時自動探測用的請求（0.10.63 起）：不需登入、很輕，在 /api/ 底下（同站台與雙站台都能用）。</summary>
+    internal const string ProbeUrl = "api/v1/Auth/login-settings";
+
+    private static readonly HttpRequestOptionsKey<bool> ProbeOption = new("MyProject.Probe");
+
     private readonly HttpClient http;
     private readonly ClientSession session;
     private readonly NavigationManager navigation;
@@ -34,12 +42,16 @@ public class ApiClient
     private readonly ClientConnectivity? connectivity;
     private readonly ClientErrorCapture? errorCapture;
     private readonly ClientDiagnosticsState? diagnostics;
+    private readonly ClientActivity? activity;
+    private readonly ServerReachability? reachability;
 
     /// <param name="connectivity">瀏覽器的連線狀態（0.10.11 起）；沒有時一律用 <see cref="OfflineMessage"/>。</param>
     /// <param name="errorCapture">前端錯誤回報（0.10.36 起）：每次呼叫記進操作軌跡，連不上時由 JS 記成一段連線中斷；沒有時不記。</param>
     /// <param name="diagnostics">前端診斷記錄的狀態（0.10.37 起）：帶 Token 的回應有沒有 <c>X-Client-Diagnostics</c> 標頭，決定要不要把日誌送去伺服器。</param>
+    /// <param name="activity">前景請求計數（0.10.60 起）：頂端細進度條依它顯示；背景請求由呼叫端以 <see cref="ClientActivity.Background"/> 排除。</param>
+    /// <param name="reachability">伺服器連不連得上（0.10.63 起）：每次呼叫回報結果；連不上的期間不送出一般請求、立刻回 <see cref="NotSentMessage"/>。</param>
     public ApiClient(HttpClient http, ClientSession session, NavigationManager navigation, ILogger<ApiClient> logger, ClientConnectivity? connectivity = null,
-        ClientErrorCapture? errorCapture = null, ClientDiagnosticsState? diagnostics = null)
+        ClientErrorCapture? errorCapture = null, ClientDiagnosticsState? diagnostics = null, ClientActivity? activity = null, ServerReachability? reachability = null)
     {
         this.http = http;
         this.session = session;
@@ -48,6 +60,9 @@ public class ApiClient
         this.connectivity = connectivity;
         this.errorCapture = errorCapture;
         this.diagnostics = diagnostics;
+        this.activity = activity;
+        this.reachability = reachability;
+        reachability?.UseProbe(() => SendAnonymousAsync<object>(HttpMethod.Get, ProbeUrl, null, probe: true));
     }
 
     /// <summary>回應標頭：這位使用者的前端診斷記錄開著（0.10.37 起，見 <see cref="ClientDiagnosticsState"/>）。</summary>
@@ -71,10 +86,16 @@ public class ApiClient
     /// </summary>
     private async Task<HttpResponseMessage> TrackAsync(HttpRequestMessage request, Func<Task<HttpResponseMessage>> send, CancellationToken cancellationToken)
     {
+        var quiet = IsQuiet(request.RequestUri?.OriginalString ?? string.Empty);
+        ThrowIfServerUnreachable(request.RequestUri?.OriginalString ?? string.Empty, probe: request.Options.TryGetValue(ProbeOption, out _));
+
         var started = Stopwatch.GetTimestamp();
+        // 頂端進度條（0.10.60 起）：送出回報本身不算；背景範圍內 Begin 回 null。
+        using var foreground = quiet ? null : activity?.Begin();
         try
         {
             var response = await send();
+            ReportReachability(response);
             Track(request, (int)response.StatusCode, started,
                 response.Headers.TryGetValues(TraceCodeHeaderName, out var values) ? values.FirstOrDefault() : null);
 
@@ -89,9 +110,49 @@ public class ApiClient
         catch (Exception ex) when ((ex is HttpRequestException or TaskCanceledException) && !cancellationToken.IsCancellationRequested)
         {
             Track(request, 0, started, null);
+            reachability?.ReportUnreachable($"{ex.GetType().Name}: {ex.Message}");
             throw;
         }
     }
+
+    /// <summary>
+    /// 收到回應就是連得上；只有閘道回 502／503／504 的非 JSON 錯誤頁（IIS 應用程式集區停止、反向代理找不到後端）算連不上。
+    /// 伺服器自己回的 503 一定是 ApiResult（JSON）。
+    /// </summary>
+    private void ReportReachability(HttpResponseMessage response)
+    {
+        if (response.StatusCode is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout
+            && response.Content.Headers.ContentType?.MediaType != "application/json")
+        {
+            reachability?.ReportUnreachable($"HTTP {(int)response.StatusCode}");
+        }
+        else
+        {
+            reachability?.ReportReachable();
+        }
+    }
+
+    /// <summary>
+    /// 伺服器已確定連不上（0.10.63 起）：一般請求不送出，立刻失敗（由各入口的 catch 回 <see cref="NotSentMessage"/>，不用等逾時）；
+    /// 探測與送出回報照送。在取 Token 之前檢查（Token 快到期時不先試著刷新）。使用者按下去的才閃一下狀態列，背景請求（推播、定期更新）不閃。
+    /// </summary>
+    private void ThrowIfServerUnreachable(string url, bool probe = false)
+    {
+        if (reachability is not { IsUnreachable: true } || probe || IsQuiet(url))
+        {
+            return;
+        }
+
+        if (!ClientActivity.IsInBackground)
+        {
+            reachability.Flash();
+        }
+
+        throw new ServerUnreachableException();
+    }
+
+    /// <summary>已確定連不上時，請求不送出就失敗的訊息；瀏覽器離線時說離線。</summary>
+    private string NotSentMessageForUser => connectivity is { IsOnline: false } ? BrowserOfflineMessage : NotSentMessage;
 
     private void Track(HttpRequestMessage request, int status, long started, string? traceCode)
     {
@@ -150,16 +211,20 @@ public class ApiClient
     /// 最近一次失敗的 API 回應帶回的追蹤碼（0.10.2 起）：<c>ViewNotification</c> 顯示錯誤時取用一次就清掉，
     /// 使用者按「複製」的內容裡就有伺服器日誌查得到的同一個碼。WASM 只有一個使用者、單一執行緒，所以用 static。
     /// 只在失敗後 <see cref="TraceCodeLifetime"/> 內有效：沒有跳通知的失敗（例如背景讀取）留下的碼，不會被之後無關的錯誤拿去用。
+    /// 0.10.66 起一併記下是不是伺服器錯誤（5xx）：是的話通知直接把碼顯示在畫面上，使用者回報時不必先按「複製」。
     /// </summary>
-    private static (string Code, long At)? lastFailure;
+    private static (string Code, bool ServerError, long At)? lastFailure;
 
     internal static readonly TimeSpan TraceCodeLifetime = TimeSpan.FromSeconds(10);
 
-    public static string? TakeLastFailureTraceId()
+    /// <summary>取出最近一次失敗的追蹤碼與是否為伺服器錯誤（取一次就清掉；過期或沒有時回 null）。</summary>
+    public static (string Code, bool ServerError)? TakeLastFailure()
     {
         var taken = lastFailure;
         lastFailure = null;
-        return taken is { } failure && Environment.TickCount64 - failure.At <= (long)TraceCodeLifetime.TotalMilliseconds ? failure.Code : null;
+        return taken is { } failure && Environment.TickCount64 - failure.At <= (long)TraceCodeLifetime.TotalMilliseconds
+            ? (failure.Code, failure.ServerError)
+            : null;
     }
 
     /// <summary>
@@ -190,6 +255,10 @@ public class ApiClient
             // 失敗原因在 ErrorMessage（Message 是「驗證失敗」之類的分類字）。
             return ApiDownload.Failed(result.UserMessage(), result.StatusCode);
         }
+        catch (ServerUnreachableException)
+        {
+            return ApiDownload.Failed(NotSentMessageForUser, 0);
+        }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JSException)
         {
             logger.LogWarning(ex, "API download failed because the server could not be reached. Url={Url}", url);
@@ -204,9 +273,17 @@ public class ApiClient
     /// </summary>
     public async Task<ApiResult<T>> SendFormAsync<T>(string url, Func<string?, Task<Commons.RawResponse>> send)
     {
+        // 頂端進度條也算這個請求（0.10.65 起；原本只有經過 TrackAsync 的請求才算）。
+        using var foreground = activity?.Begin();
         try
         {
+            ThrowIfServerUnreachable(url);
             var raw = await send(await session.GetAccessTokenAsync());
+            if (raw.Status is not (502 or 503 or 504))
+            {
+                reachability?.ReportReachable();
+            }
+
             if (raw.Status == (int)HttpStatusCode.Unauthorized)
             {
                 if (await RefreshOrFailAsync<T>() is { } refreshFailed)
@@ -229,7 +306,12 @@ public class ApiClient
         catch (JSException ex)
         {
             logger.LogWarning(ex, "API form request failed because the server could not be reached. Url={Url}", url);
+            reachability?.ReportUnreachable($"{ex.GetType().Name}: {ex.Message}");
             return ApiResult<T>.FailureResult(UnreachableMessage, 0);
+        }
+        catch (ServerUnreachableException)
+        {
+            return ApiResult<T>.FailureResult(NotSentMessageForUser, 0);
         }
     }
 
@@ -281,6 +363,10 @@ public class ApiClient
 
             return ApiResult<object>.SuccessResult(null!);
         }
+        catch (ServerUnreachableException)
+        {
+            return ApiResult<object>.FailureResult(NotSentMessageForUser, 0);
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return ApiResult<object>.FailureResult("已取消。", 0);
@@ -300,7 +386,16 @@ public class ApiClient
 
     private async Task<HttpResponseMessage> SendStreamOnceAsync(string url, object? body, CancellationToken cancellationToken)
     {
+        // 串流（AI 回應、推播）有自己的畫面，連不上時不閃狀態列。
+        using (ClientActivity.Background())
+        {
+            ThrowIfServerUnreachable(url);
+        }
+
         using var request = await CreateRequestAsync(HttpMethod.Post, url, body);
+
+        // 串流（AI 回應、推播）有自己的畫面，不算前景請求（頂端進度條不跟著它跑，0.10.60 起）。
+        using var background = ClientActivity.Background();
 
         // 讓瀏覽器的 fetch 邊收邊交給程式（不等整個回應收齊）。
         request.SetBrowserResponseStreamingEnabled(true);
@@ -322,7 +417,7 @@ public class ApiClient
         }
 
         // IIS 擋下過大的請求時回的是 HTML 錯誤頁（404.13），不是 ApiResult。
-        return ApiResult<T>.FailureResult($"伺服器回應異常（HTTP {raw.Status}）。", raw.Status);
+        return ApiResult<T>.FailureResult(FallbackMessage(raw.Status, upload: true), raw.Status);
     }
 
     private async Task<ApiResult<T>> SendAsync<T>(HttpMethod method, string url, object? body, bool longRunning = false, CancellationToken cancellationToken = default)
@@ -337,6 +432,10 @@ public class ApiClient
 
             return await ReadResultAsync<T>(response, url);
         }
+        catch (ServerUnreachableException)
+        {
+            return ApiResult<T>.FailureResult(NotSentMessageForUser, 0);
+        }
         catch (Exception ex) when (cancellationToken.IsCancellationRequested && ex is OperationCanceledException or HttpRequestException)
         {
             // 呼叫端已經放棄（取消在傳輸層可能先變成 HttpRequestException）：當成取消，不是連不上伺服器。
@@ -350,11 +449,16 @@ public class ApiClient
         }
     }
 
-    private async Task<ApiResult<T>> SendAnonymousAsync<T>(HttpMethod method, string url, object? body)
+    private async Task<ApiResult<T>> SendAnonymousAsync<T>(HttpMethod method, string url, object? body, bool probe = false)
     {
         try
         {
             using var request = new HttpRequestMessage(method, url);
+            if (probe)
+            {
+                request.Options.Set(ProbeOption, true);
+            }
+
             if (body is not null)
             {
                 request.Content = JsonContent.Create(body);
@@ -364,6 +468,10 @@ public class ApiClient
             var result = await ReadAsync<T>(response, url);
             Remember(result);
             return result;
+        }
+        catch (ServerUnreachableException)
+        {
+            return ApiResult<T>.FailureResult(NotSentMessageForUser, 0);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
@@ -474,12 +582,13 @@ public class ApiClient
     {
         if (!result.Success && !string.IsNullOrEmpty(result.TraceId))
         {
-            lastFailure = (result.TraceId, Environment.TickCount64);
+            lastFailure = (result.TraceId, result.StatusCode >= 500, Environment.TickCount64);
         }
     }
 
     private async Task<HttpResponseMessage> SendOnceAsync(HttpMethod method, string url, object? body, bool longRunning = false, CancellationToken cancellationToken = default)
     {
+        ThrowIfServerUnreachable(url);
         using var request = await CreateRequestAsync(method, url, body);
         if (!longRunning)
         {
@@ -512,8 +621,25 @@ public class ApiClient
             logger.LogWarning(ex, "API response was not an ApiResult. Url={Url}, Status={Status}", url, (int)response.StatusCode);
         }
 
-        return ApiResult<T>.FailureResult($"伺服器回應異常（HTTP {(int)response.StatusCode}）。", (int)response.StatusCode);
+        return ApiResult<T>.FailureResult(FallbackMessage((int)response.StatusCode, upload: false), (int)response.StatusCode);
     }
+
+    /// <summary>
+    /// 回應不是 <see cref="ApiResult{T}"/> 時（IIS、反向代理的錯誤頁）給使用者看的白話句子（0.10.66 起，可用性報告 P3）：
+    /// 畫面上不出現 HTTP 狀態碼，狀態碼只留在呼叫端那筆 Warning 日誌。
+    /// <paramref name="upload"/>：帶附件的請求；IIS 擋下過大的請求回的是 404.13，所以上傳時的 404 也當成檔案太大。
+    /// </summary>
+    internal static string FallbackMessage(int status, bool upload) => status switch
+    {
+        404 or 413 when upload => "上傳的檔案超過伺服器允許的大小，請縮小檔案或分次上傳；仍無法上傳請聯絡系統管理員。",
+        413 => "送出的資料太大，超過伺服器允許的上限。",
+        404 => "找不到這個功能，網站可能剛更新，請重新整理頁面後再試。",
+        401 or 403 => "沒有權限執行這個動作。",
+        408 or 504 => "伺服器回應逾時，請稍後再試。",
+        429 => "操作太頻繁，請稍候再試。",
+        502 or 503 => "伺服器暫時無法連線，請稍後再試。",
+        _ => "伺服器發生錯誤，請稍後再試；若持續發生請聯絡系統管理員。",
+    };
 
     /// <summary>
     /// 被要求先改密碼或設定兩步驟驗證：整頁導到那一頁。⚠️ 已經在那一頁就不導（0.10.8 起那兩頁也在 WASM，再導一次會無限重新載入）。
@@ -530,6 +656,7 @@ public class ApiClient
 
         if (target is not null && !session.IsCurrentPage(target))
         {
+            session.AllowLeave(); // 換頁攔截放行（0.10.68 起）：被要求先改密碼時不能讓使用者留在原頁
             navigation.NavigateTo(target, forceLoad: true);
         }
         else if (errorCode == ApiErrorCodes.NoPrimaryRole)
@@ -544,3 +671,6 @@ public sealed record ApiDownload(bool Success, string Message, byte[]? Content, 
 {
     public static ApiDownload Failed(string message, int statusCode) => new(false, message, null, null, null, statusCode);
 }
+
+/// <summary>伺服器已確定連不上（0.10.63 起）：<see cref="ApiClient"/> 不送出請求就丟這個，由各入口回 <see cref="ApiClient.NotSentMessage"/>。</summary>
+internal sealed class ServerUnreachableException() : HttpRequestException(ApiClient.NotSentMessage);

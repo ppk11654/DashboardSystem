@@ -117,6 +117,14 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IProjectMonitorService, ProjectMonitorService>();
         services.AddOptions<ProjectMonitorOptions>().BindConfiguration("ProjectMonitor");
         services.AddScoped<IHealthLogReader, HealthLogReader>();
+        // 主機資源取樣與網站執行紀錄（0.10.54、0.10.56 起）：背景服務與健康檢查共用同一個實例（singleton）。
+        services.AddSingleton<HostResourceSampler>();
+        services.AddHostedService(sp => sp.GetRequiredService<HostResourceSampler>());
+        services.AddSingleton<HostRunRecorder>();
+        services.AddHostedService(sp => sp.GetRequiredService<HostRunRecorder>());
+        // 作業系統事件（快取 60 秒）與 HTTPS 憑證（快取 1 小時／5 分鐘）的結果快取要跨請求共用（singleton）。
+        services.AddSingleton<OsEventReader>();
+        services.AddSingleton<CertificateProbe>();
         services.AddScoped<ISystemHealthService, SystemHealthService>();
         services.AddScoped<NotificationTestService>();
         services.AddScoped<ICurrentUserLoader, CurrentUserLoader>();
@@ -397,6 +405,8 @@ public static class ServiceCollectionExtensions
         // 規則在 Configuration/Validation/ 各類別的 IValidateOptions；Program.cs 會在資料庫初始化之前就執行驗證。
         // 沒有欄位規則的類別（Security、Swagger）也要 ValidateOnStart：型別錯誤（bool 填了 "yes"）才會在啟動時就失敗。
         services.AddValidatedOptions<SystemSettings, SystemSettingsValidator>(configuration, nameof(SystemSettings));
+        // 0.10.59 起其他資料目錄可寫相對於 DataRootPath 的路徑：驗證前先換算成完整路徑（驗證器看到的一定是完整路徑）。
+        services.AddOptions<SystemSettings>().PostConfigure(settings => settings.ExternalFileSystem.ResolveRelativePaths());
         services.AddValidatedOptions<BootstrapSettings, BootstrapSettingsValidator>(configuration, nameof(BootstrapSettings));
         services.AddValidatedOptions<CorsSettings, CorsSettingsValidator>(configuration, CorsSettings.SectionName);
         // 前端在哪裡（0.10.10 起，WASM 遷移 M11）：留空＝同站台，有值＝獨立的靜態站台。

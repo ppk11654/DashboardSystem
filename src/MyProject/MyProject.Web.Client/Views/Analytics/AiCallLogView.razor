@@ -8,9 +8,7 @@
 }
 else if (string.IsNullOrEmpty(RoleMessage) == false)
 {
-    <div class="alert alert-danger" role="alert">
-        @RoleMessage
-    </div>
+    <AccessDeniedNotice />
 }
 else
 {
@@ -18,11 +16,14 @@ else
         @* 說明框沿用同群組 Token 用量頁的樣式（淡色底＋細框），兩頁並排看起來是同一套。 *@
         <div class="ai-call-log-intro">
             <p>
-                本頁保存每次呼叫 AI API 時<strong>實際送出的 Prompt</strong>與<strong>取得的 Response</strong>，
+                本頁保存每次呼叫 AI 時<strong>實際送出的內容</strong>與<strong>AI 的回覆內容</strong>，
                 內容可能含整份日誌、例外堆疊與使用者帳號，<strong>僅管理員可見</strong>。
             </p>
             <p>
-                @if (IsRecordingEnabled)
+                @if (!optionsLoaded)
+                {
+                }
+                else if (IsRecordingEnabled)
                 {
                     <span>紀錄保留 <strong>@RetentionDays 天</strong>，超過的連同內容檔每日自動清除。</span>
                 }
@@ -36,12 +37,13 @@ else
 
         <div class="ai-call-log-toolbar">
             <div class="ai-call-log-toolbar-left">
-                <DatePicker TValue="DateTime?" @bind-Value="startDate" Picker="@DatePickerType.Date"
-                            Format="yyyy-MM-dd" Placeholder="@("起始日")" Style="width: 140px;" />
-                <DatePicker TValue="DateTime?" @bind-Value="endDate" Picker="@DatePickerType.Date"
-                            Format="yyyy-MM-dd" Placeholder="@("結束日")" Style="width: 140px;" />
+                <DatePicker TValue="DateTime?" @bind-Value="startDate" DisabledDate="@DateRangeRules.NotAfter(endDate)" Picker="@DatePickerType.Date"
+                            Format="@DisplayFormats.Date" Placeholder="@("起始日")" Style="width: 140px;" />
+                <DatePicker TValue="DateTime?" @bind-Value="endDate" DisabledDate="@DateRangeRules.NotBefore(startDate)" Picker="@DatePickerType.Date"
+                            Format="@DisplayFormats.Date" Placeholder="@("結束日")" Style="width: 140px;" />
 
-                <Select TItem="string" TItemValue="string" @bind-Value="selectedOperation" Style="width: 170px;">
+                @* 選項是非同步讀的：@key 讓選項讀到後重建這個下拉，網址帶回的條件才會顯示出來（0.10.71 起；先有值、後有選項時 AntDesign 不會補顯示）。 *@
+                <Select TItem="string" TItemValue="string" @key="(filterOptions, nameof(selectedOperation))" @bind-Value="selectedOperation" Style="width: 170px;">
                     <SelectOption TItemValue="string" TItem="string" Value="@("")" Label="全部作業" />
                     @foreach (var item in filterOptions.Operations)
                     {
@@ -55,7 +57,7 @@ else
                     <SelectOption TItemValue="string" TItem="string" Value="@("false")" Label="失敗／取消" />
                 </Select>
 
-                <Select TItem="string" TItemValue="string" @bind-Value="selectedModel" Style="width: 170px;">
+                <Select TItem="string" TItemValue="string" @key="(filterOptions, nameof(selectedModel))" @bind-Value="selectedModel" Style="width: 170px;">
                     <SelectOption TItemValue="string" TItem="string" Value="@("")" Label="全部模型" />
                     @foreach (var item in filterOptions.Models)
                     {
@@ -63,10 +65,10 @@ else
                     }
                 </Select>
 
-                <Input @bind-Value="accountFilter" Placeholder="帳號" Style="width: 140px;" />
-                <Input @bind-Value="keyword" Placeholder="關聯說明關鍵字（例外 #、日誌區間…）" Style="width: 280px;" />
+                <Input @bind-Value="accountFilter" Placeholder="帳號" Style="width: 140px;" OnPressEnter="@(async _ => await OnSearchAsync())" />
+                <Input @bind-Value="keyword" Placeholder="關聯說明關鍵字（例外 #、日誌區間…）" Style="width: 280px;" OnPressEnter="@(async _ => await OnSearchAsync())" />
                 @* 0.9.169 起：逐檔掃描內容，按「查詢」或「重新整理」時才掃描。 *@
-                <Input @bind-Value="contentKeyword" Placeholder="內文關鍵字（送出內容與 AI 回答）" Style="width: 240px;" />
+                <Input @bind-Value="contentKeyword" Placeholder="內文關鍵字（送出內容與 AI 回答）" Style="width: 240px;" OnPressEnter="@(async _ => await OnSearchAsync())" />
             </div>
             <div class="ai-call-log-toolbar-right">
                 <ToolbarIconButton Title="查詢" Icon="search" Disabled="@isScanning"
@@ -86,11 +88,11 @@ else
 
         <div class="ai-call-log-purge">
             <DatePicker TValue="DateTime?" @bind-Value="purgeBeforeDate" Picker="@DatePickerType.Date"
-                        Format="yyyy-MM-dd" Placeholder="@("清除此日之前")" Style="width: 160px;" />
+                        Format="@DisplayFormats.Date" Placeholder="@("清除此日之前")" Style="width: 160px;" />
             <Button Danger Disabled="@(purgeBeforeDate is null)"
                     OnClick="@(async () => await OnPurgeAsync())">批次清除</Button>
             @* 0.9.132 起：勾選後出現。 *@
-            <BatchDeleteButton Count="@selectedRows.Count()" Busy="@batchDeleting"
+            <BatchDeleteButton Count="@selectedRows.Count()" Progress="@batchDelete"
                                OnClick="@(async () => await OnBatchDeleteAsync())" />
             @* 0.9.169 起：勾選後可合併匯出成一份 PDF。 *@
             @if (selectedRows.Any())
@@ -126,7 +128,8 @@ else
                    ScrollX="1240"
                    RemoteDataSource="true"
                    DataSource="@items"
-                   Loading="@isLoading"
+                   Loading="@(isLoading && hasLoaded)"
+                   EmptyTemplate="@LoadingPlaceholders.TableFirstLoad(hasLoaded)"
                    Size="TableSize.Small"
                    OnChange="OnTableChange"
                    @bind-PageIndex="_pageIndex"
@@ -140,8 +143,8 @@ else
                 @* 0.9.132 起：勾選後可「刪除選取」。 *@
                 <Selection Width="50" />
                 <Column TData="DateTime" DataIndex="@nameof(AiCallLogAdapterModel.OccurredAt)"
-                        Title="送出時間" Width="165" Sortable DefaultSortOrder="SortDirection.Descending">
-                    @context.OccurredAt.ToString("yyyy-MM-dd HH:mm:ss")
+                        Title="送出時間" Width="165" Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(AiCallLogAdapterModel.OccurredAt), DefaultSort)">
+                    @context.OccurredAt.ToString(DisplayFormats.DateTimeSeconds)
                 </Column>
                 <Column TData="bool" Title="結果" Width="110">
                     <StatusPill Text="@AiCallLogText.DescribeOutcome(context)" Tone="@ResolveTone(context)" />
@@ -150,11 +153,11 @@ else
                 <Column TData="string" Title="發起者" Width="120" Ellipsis>@(context.Account ?? "（系統自動）")</Column>
                 <Column TData="string" Title="模型" Width="150" Ellipsis>@context.Model</Column>
                 <Column TData="long" DataIndex="@nameof(AiCallLogAdapterModel.ElapsedMilliseconds)"
-                        Title="耗時" Width="100" Align="ColumnAlign.Right" Sortable>
+                        Title="耗時" Width="100" Align="ColumnAlign.Right" Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(AiCallLogAdapterModel.ElapsedMilliseconds), DefaultSort)">
                     @FormatElapsed(context.ElapsedMilliseconds)
                 </Column>
                 <Column TData="int" DataIndex="@nameof(AiCallLogAdapterModel.RequestCharacters)"
-                        Title="送出字元" Width="105" Align="ColumnAlign.Right" Sortable>
+                        Title="送出字元" Width="105" Align="ColumnAlign.Right" Sortable DefaultSortOrder="@initialQuery.SortOrderOf(nameof(AiCallLogAdapterModel.RequestCharacters), DefaultSort)">
                     @context.RequestCharacters.ToString("N0")
                 </Column>
                 <Column TData="string" Title="關聯說明" Width="200" Ellipsis>@(context.RelatedInfo ?? "—")</Column>

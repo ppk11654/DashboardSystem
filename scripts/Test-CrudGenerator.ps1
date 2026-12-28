@@ -90,7 +90,7 @@ try {
         }
     }
 
-    $solution = Join-Path $worktree 'src/MyProject/DashboardSystem.slnx'
+    $solution = Join-Path $worktree 'src/MyProject/MyProject.slnx'
     Invoke-Step '建置' { Invoke-Native dotnet @('build', $solution, '-v', 'q', '-nologo') }
     Invoke-Step '格式檢查' { Invoke-Native dotnet @('format', 'whitespace', $solution, '--verify-no-changes') }
     Invoke-Step '全部測試' { Invoke-Native dotnet @('test', $solution, '--no-build', '-v', 'q', '-nologo') }

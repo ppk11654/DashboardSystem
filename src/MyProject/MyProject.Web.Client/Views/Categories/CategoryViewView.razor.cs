@@ -11,6 +11,7 @@ using MyProject.Models.Systems;
 using MyProject.Share.Helpers;
 using MyProject.Web.Client.Api;
 using MyProject.Web.Client.Auth;
+using MyProject.Web.Client.Commons;
 using MyProject.Web.Components.Commons;
 
 namespace MyProject.Web.Client.Views.Categories
@@ -21,6 +22,10 @@ namespace MyProject.Web.Client.Views.Categories
     /// </summary>
     public partial class CategoryViewView
     {
+        /// <summary>伺服器連不連得上（0.10.63 起）：連不上時開窗方法直接說明、不開窗。</summary>
+        [Inject]
+        public ServerReachability Reachability { get; set; } = default!;
+
         [Inject]
         public IJSRuntime JSRuntime { get; set; } = default!;
 
@@ -34,13 +39,14 @@ namespace MyProject.Web.Client.Views.Categories
         public ModalService ModalService { get; set; } = default!;
 
         [Inject]
-        public MessageService MessageService { get; set; } = default!;
-
-        [Inject]
         public NotificationService NotificationService { get; set; } = default!;
 
         [Inject]
         public ILogger<CategoryViewView> Logger { get; set; } = default!;
+
+        /// <summary>清單條件的網址與記憶（0.10.71 起，可用性報告 S2）：回到清單時關鍵字、頁碼、排序與「顯示已刪除」還在。</summary>
+        [Inject]
+        public ListQueryNavigator ListQueryNavigator { get; set; } = default!;
 
         /// <summary>匯出 Excel：與清單同一個查詢（伺服器產生檔案並寫稽核），超過上限筆數時顯示原因。</summary>
         private async Task OnExportExcelAsync()
@@ -69,7 +75,7 @@ namespace MyProject.Web.Client.Views.Categories
 
         List<CategoryAdapterModel> categoryAdapterModels = new();
         IEnumerable<CategoryAdapterModel> selectedRows = [];
-        bool batchDeleting;
+        readonly BatchDeleteProgress batchDelete = new();
         List<string> availableTeams = new();
 
         /// <summary>
@@ -95,12 +101,36 @@ namespace MyProject.Web.Client.Views.Categories
         /// 「改了又改回原值」視為無變更，不會白問使用者一次。
         /// </summary>
         private readonly FormDirtyTracker dirtyTracker = new();
+
+        /// <summary>版本衝突合併時說出「兩邊都改過」的欄位（屬性→畫面上的欄位名稱，StaleEditFlow，0.10.68 起）。</summary>
+        private static readonly Dictionary<string, string> FieldLabels = new()
+        {
+            [nameof(CategoryAdapterModel.Name)] = "名稱",
+            [nameof(CategoryAdapterModel.Description)] = "描述",
+            [nameof(CategoryAdapterModel.Teams)] = "適用團隊",
+            [nameof(CategoryAdapterModel.IsEnabled)] = "啟用狀態",
+        };
+
+        /// <summary>存檔的回饋：儲存中轉圈、成功直接關窗、清單列淡綠標示（0.10.62 起）</summary>
+        private readonly FormSaveFeedback saveFeedback = new();
+
+        /// <summary>清單上剛存的那一列淡綠色（Table 的 RowClassName）。</summary>
+        string SavedRowClass(RowData<CategoryAdapterModel> row) => saveFeedback.RowClass(row.Data.Id);
         string RoleMessage = string.Empty;
         bool isAccessChecked;
 
-        /// <summary>「資料保留與清理」頁的「前往」帶 <c>?deleted=1</c> 進來時為 true：一進頁面就顯示已刪除的資料（0.9.133 起）。</summary>
-        [Parameter]
-        public bool InitialShowDeleted { get; set; }
+        /// <summary>第一次讀清單結束了沒（成功或失敗都算）：還沒時表格顯示骨架列（0.10.60 起，LoadingPlaceholders）。</summary>
+        bool hasLoaded;
+
+        /// <summary>對話窗「先開窗、再讀資料」的狀態（0.10.60 起）。</summary>
+        readonly FormLoadGate formLoad = new();
+
+        /// <summary>開頁時的清單條件（網址 → 這次登入記住的 → 預設）；欄位的 DefaultSortOrder 也用它。</summary>
+        ListQueryState initialQuery = new();
+        ListQueryPage? listQuery;
+
+        /// <summary>原本的預設排序：更新時間由新到舊（與預設相同的排序不寫進網址）。</summary>
+        static readonly ListSort DefaultSort = new(nameof(CategoryAdapterModel.UpdatedAt), SortDirection.Descending);
 
         protected override async Task OnInitializedAsync()
         {
@@ -113,16 +143,20 @@ namespace MyProject.Web.Client.Views.Categories
                 return;
             }
 
-            await LoadFormOptionsAsync();
-
-            // 只有看得到「顯示已刪除」按鈕的人（刪除權限）才套用。
             canDelete = Permissions.CanAccessAction(MagicObjectHelper.角色_分類清單, PermissionActions.Delete);
-            showDeleted = InitialShowDeleted && canDelete;
+            // 回到清單時條件還在（0.10.71 起）：網址或這次登入記住的關鍵字、頁碼、排序；「顯示已刪除」（含「資料保留與清理」頁帶的 ?deleted=1）只有看得到按鈕的人（刪除權限）才套用。
+            listQuery = ListQueryNavigator.Open();
+            initialQuery = listQuery.Initial;
+            searchText = initialQuery.Keyword;
+            _pageIndex = initialQuery.Page;
+            (sortField, sortDirection) = initialQuery.Sort;
+            showDeleted = initialQuery.Deleted && canDelete;
 
-            // ⚠️ 勾選欄是否出現（canDelete）要在表格第一次畫出來之前定案：WASM 版等 options 回來時會先畫一次，
-            // 表格畫好後才加上 <Selection />，AntDesign 之後釋放它時會丟 NullReferenceException（整頁出現錯誤列）。
+            // ⚠️ 勾選欄是否出現（canDelete）要在表格第一次畫出來之前定案：表格畫好後才加上 <Selection />，
+            // AntDesign 之後釋放它時會丟 NullReferenceException（整頁出現錯誤列）。canDelete 只看權限，不必等選項。
+            // 0.10.60 起權限判定完就畫出框架，選項與清單平行讀（之前要等選項讀完才畫，內容區整片空白）。
             isAccessChecked = true;
-            await ReloadAsync();
+            await Task.WhenAll(LoadFormOptionsAsync(), ReloadAsync());
         }
 
         /// <summary>目前的搜尋、排序、分頁與「顯示已刪除」（清單與匯出共用）。</summary>
@@ -142,11 +176,13 @@ namespace MyProject.Web.Client.Views.Categories
         {
             // 換頁、排序、搜尋、切換與刪除後都會走到這裡：勾選只在目前這一頁有效（0.9.132 起）。
             selectedRows = [];
+            listQuery?.Save(ListQueryState.ForList(searchText, _pageIndex, sortField, sortDirection, showDeleted, DefaultSort));
             Logger.LogDebug(
                 "Reloading categories. HasSearch={HasSearch}, SortField={SortField}, SortDirection={SortDirection}, PageIndex={PageIndex}, PageSize={PageSize}",
                 string.IsNullOrWhiteSpace(searchText) == false, sortField, sortDirection, _pageIndex, _pageSize);
 
             var result = await Api.SearchAsync(BuildRequest(recordSearch));
+            hasLoaded = true;
             if (!result.Success || result.Data is null)
             {
                 ViewNotification.Error(NotificationService, result.UserMessage());
@@ -184,7 +220,7 @@ namespace MyProject.Web.Client.Views.Categories
             Logger.LogDebug("Category refresh triggered.");
             if (await ReloadAsync())
             {
-                ViewNotification.Warning(NotificationService, "已更新最新資料");
+                ViewNotification.Success(NotificationService, "已更新最新資料");
             }
         }
 
@@ -223,23 +259,78 @@ namespace MyProject.Web.Client.Views.Categories
         /// <summary>開修改窗：向伺服器讀這一筆的最新資料與版本號（伺服器寫「查看」稽核），並重讀表單選項。</summary>
         async Task OnEditAsync(CategoryAdapterModel categoryAdapterModel)
         {
+            if (Reachability.BlockIfUnreachable(NotificationService))
+            {
+                return;
+            }
+
+            // 0.10.60 起先開窗（窗內顯示骨架），再讀選項與這一筆；讀的期間使用者關窗就丟掉結果（FormLoadGate）。
+            var load = formLoad.Begin();
+            modalTitle = "修改分類";
+            modalVisible = true;
             await LoadFormOptionsAsync();
             var result = await Api.GetAsync(categoryAdapterModel.Id);
+            if (!formLoad.IsCurrent(load))
+            {
+                return;
+            }
+
             if (!result.Success || result.Data is null)
             {
+                formLoad.Cancel();
+                modalVisible = false;
                 ViewNotification.Error(NotificationService, result.UserMessage());
                 await ReloadAsync();
                 return;
             }
 
             isNewRecordMode = false;
-            modalTitle = "修改分類";
             CurrentRecord = CategoryDtoMapper.ToModel(result.Data);
-            // ⚠️ 必須是開窗前的最後一步：任何預設值都要先塞完，否則會被當成使用者的變更。
+            // ⚠️ 必須是讀完前（formLoad.Complete 之前）的最後一步：任何預設值都要先塞完，否則會被當成使用者的變更。
             dirtyTracker.Capture(CurrentRecord);
 
-            modalVisible = true;
+            formLoad.Complete(load);
             Logger.LogDebug("Opened edit modal for category. CategoryId={CategoryId}", categoryAdapterModel.Id);
+        }
+
+        /// <summary>
+        /// 「複製」（0.10.64 起）：以這一筆為範本開新增視窗，改完按「儲存」才建立（規則見 <see cref="RecordCopies.Category"/>）。
+        /// 和修改一樣向伺服器重讀這一筆；適用團隊只帶新紀錄能選的（管理員是全部，其他人是自己範圍內的）。
+        /// </summary>
+        async Task OnCopyAsync(CategoryAdapterModel categoryAdapterModel)
+        {
+            if (Reachability.BlockIfUnreachable(NotificationService))
+            {
+                return;
+            }
+
+            var load = formLoad.Begin();
+            modalTitle = $"複製分類（來源：{categoryAdapterModel.Name}）";
+            modalVisible = true;
+            await LoadFormOptionsAsync();
+            var result = await Api.GetAsync(categoryAdapterModel.Id);
+            if (!formLoad.IsCurrent(load))
+            {
+                return;
+            }
+
+            if (!result.Success || result.Data is null)
+            {
+                formLoad.Cancel();
+                modalVisible = false;
+                ViewNotification.Error(NotificationService, result.UserMessage());
+                await ReloadAsync();
+                return;
+            }
+
+            var selectableTeams = isAdmin ? availableTeams : availableTeams.Where(t => myTeams.Contains(t, StringComparer.OrdinalIgnoreCase));
+            CurrentRecord = RecordCopies.Category(CategoryDtoMapper.ToModel(result.Data), selectableTeams);
+            isNewRecordMode = true;
+            // ⚠️ 必須是讀完前的最後一步：範本內容不算使用者的變更（直接取消不必確認）。
+            dirtyTracker.Capture(CurrentRecord);
+
+            formLoad.Complete(load);
+            Logger.LogDebug("Opened copy modal for category. SourceCategoryId={CategoryId}", categoryAdapterModel.Id);
         }
 
         /// <summary>
@@ -264,7 +355,7 @@ namespace MyProject.Web.Client.Views.Categories
                 }
                 else
                 {
-                    ViewNotification.Warning(NotificationService, $"已{(enable ? "啟用" : "停用")}「{record.Name}」");
+                    ViewNotification.Success(NotificationService, $"已{(enable ? "啟用" : "停用")}「{record.Name}」");
                 }
 
                 await ReloadAsync();
@@ -294,7 +385,7 @@ namespace MyProject.Web.Client.Views.Categories
         {
             Logger.LogInformation("Delete category requested. CategoryId={CategoryId}", categoryAdapterModel.Id);
 
-            var ok = await ConfirmDialog.AskSoftDeleteRecordAsync(ModalService);
+            var ok = await ConfirmDialog.AskSoftDeleteRecordAsync(ModalService, categoryAdapterModel.Name);
 
             if (!ok)
             {
@@ -312,7 +403,8 @@ namespace MyProject.Web.Client.Views.Categories
 
             Logger.LogInformation("Category delete completed. CategoryId={CategoryId}", categoryAdapterModel.Id);
 
-            ViewNotification.Warning(NotificationService, "刪除成功");
+            ViewNotification.Deleted(NotificationService, $"已刪除「{categoryAdapterModel.Name}」",
+                DeleteUndo.For([categoryAdapterModel.Id], Api.RestoreAsync, () => ReloadAsync(), NotificationService, Logger));
 
             await ReloadAsync();
         }
@@ -328,10 +420,10 @@ namespace MyProject.Web.Client.Views.Categories
                     return;
                 }
 
-                batchDeleting = true;
                 var outcome = await BatchDelete.RunAsync(items, x => x.Id.ToString(), x => x.Name,
-                    x => Api.DeleteAsync(x.Id), Logger);
-                BatchDelete.Notify(NotificationService, outcome);
+                    x => Api.DeleteAsync(x.Id), Logger, batchDelete);
+                BatchDelete.Notify(NotificationService, outcome,
+                    DeleteUndo.For(outcome.DeletedFrom(items).Select(x => x.Id).ToList(), Api.RestoreAsync, () => ReloadAsync(), NotificationService, Logger));
                 await ReloadAsync();
             }
             catch (Exception ex)
@@ -341,7 +433,34 @@ namespace MyProject.Web.Client.Views.Categories
             }
             finally
             {
-                batchDeleting = false;
+                batchDelete.Finish();
+            }
+        }
+
+        /// <summary>「還原選取」（0.10.71 起，可用性報告 S2）：已刪除清單逐筆呼叫還原 API，規則與稽核同單筆還原。</summary>
+        async Task OnBatchRestoreAsync()
+        {
+            try
+            {
+                var items = selectedRows.ToList();
+                if (items.Count == 0 || !await BatchRestore.AskAsync(ModalService, items.Select(x => x.Name).ToList()))
+                {
+                    return;
+                }
+
+                var outcome = await BatchRestore.RunAsync(items, x => x.Id.ToString(), x => x.Name,
+                    x => Api.RestoreAsync(x.Id), Logger, batchDelete);
+                BatchRestore.Notify(NotificationService, outcome);
+                await ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "Unhandled exception while batch restoring categories.");
+                ViewNotification.UnexpectedError(NotificationService, "還原分類時發生未預期的錯誤，請稍後再試或聯絡系統管理員。", ex);
+            }
+            finally
+            {
+                batchDelete.Finish();
             }
         }
 
@@ -376,7 +495,7 @@ namespace MyProject.Web.Client.Views.Categories
                 }
 
                 Logger.LogInformation("Category restore completed. CategoryId={CategoryId}", record.Id);
-                ViewNotification.Warning(NotificationService, "還原成功");
+                ViewNotification.Success(NotificationService, "還原成功");
                 await ReloadAsync();
             }
             catch (Exception ex)
@@ -390,11 +509,12 @@ namespace MyProject.Web.Client.Views.Categories
         {
             try
             {
-                var ok = await ConfirmDialog.AskDestructiveAsync(
+                var ok = await ConfirmDialog.AskIrreversibleAsync(
                     ModalService,
                     "永久刪除",
                     $"永久刪除「{record.Name}」後無法復原。確定要永久刪除嗎？",
-                    "永久刪除");
+                    "永久刪除",
+                    record.Name);
                 if (!ok)
                 {
                     return;
@@ -409,7 +529,7 @@ namespace MyProject.Web.Client.Views.Categories
                 }
 
                 Logger.LogInformation("Category purge completed. CategoryId={CategoryId}", record.Id);
-                ViewNotification.Warning(NotificationService, "已永久刪除");
+                ViewNotification.Success(NotificationService, "已永久刪除");
                 await ReloadAsync();
             }
             catch (Exception ex)
@@ -421,14 +541,27 @@ namespace MyProject.Web.Client.Views.Categories
 
         async Task OnAddAsync()
         {
+            if (Reachability.BlockIfUnreachable(NotificationService))
+            {
+                return;
+            }
+
+            // 0.10.60 起先開窗（窗內顯示骨架），再讀選項（FormLoadGate）。
+            var load = formLoad.Begin();
+            modalTitle = "新增分類";
+            modalVisible = true;
             await LoadFormOptionsAsync();
+            if (!formLoad.IsCurrent(load))
+            {
+                return;
+            }
+
             CurrentRecord = new();
             isNewRecordMode = true;
-            modalTitle = "新增分類";
-            // ⚠️ 必須是開窗前的最後一步：任何預設值都要先塞完，否則會被當成使用者的變更。
+            // ⚠️ 必須是讀完前的最後一步：任何預設值都要先塞完，否則會被當成使用者的變更。
             dirtyTracker.Capture(CurrentRecord);
 
-            modalVisible = true;
+            formLoad.Complete(load);
             Logger.LogDebug("Opened create modal for category.");
         }
 
@@ -457,14 +590,21 @@ namespace MyProject.Web.Client.Views.Categories
         /// </summary>
         private async Task<bool> SaveAsync()
         {
+            // 讀取中「儲存」已停用；萬一還是走到這裡（例如鍵盤），不存、窗留著。
+            if (formLoad.IsLoading || saveFeedback.IsSaving)
+            {
+                return false;
+            }
+
             if (LocalEditContext is not null && await LocalEditContext.ValidateAsync() == false) // .NET 11：Validate() 已過時，ValidateAsync 也會跑非同步驗證
             {
                 IEnumerable<string> allErrors = LocalEditContext.GetValidationMessages();
                 foreach (var error in allErrors)
                 {
                     Logger.LogInformation("Category form validation failed. Error={Error}", error);
-                    ViewNotification.ValidationError(NotificationService, error);
                 }
+
+                ViewNotification.ValidationErrors(NotificationService, [.. allErrors]);
 
                 return false;
             }
@@ -507,30 +647,50 @@ namespace MyProject.Web.Client.Views.Categories
                 return false;
             }
 
-            VerifyRecordResult actionResult = isNewRecordMode
-                ? await Api.CreateAsync(dto)
-                : await Api.UpdateAsync(CurrentRecord.Id, dto);
+            // 送出期間「儲存」轉圈、不能再按（FormSaveFeedback）。
+            VerifyRecordResult actionResult;
+            int savedId = CurrentRecord.Id;
+            if (isNewRecordMode)
+            {
+                (actionResult, var created) = await saveFeedback.WhileSavingAsync(StateHasChanged, () => Api.CreateReturningAsync(dto));
+                savedId = created?.Id ?? 0;
+            }
+            else
+            {
+                actionResult = await saveFeedback.WhileSavingAsync(StateHasChanged, () => Api.UpdateAsync(CurrentRecord.Id, dto));
+            }
+
             Logger.LogInformation("Category save submitted. IsNew={IsNew}, CategoryId={CategoryId}", isNewRecordMode, CurrentRecord.Id);
 
             // 檢查通過不代表寫得進去：唯一索引與並行衝突在伺服器端仍會擋下，
             // 忽略這個回傳值會讓失敗的儲存顯示成「新增成功」。
             if (!actionResult.Success)
             {
+                // 別人在開窗後改過這一筆（0.10.68 起）：窗不關，問要不要載入最新資料，你改的欄位保留。
+                if (StaleEditFlow.IsStale(actionResult))
+                {
+                    if (await StaleEditFlow.ReloadAsync(ModalService, NotificationService, Logger, actionResult.Message, CurrentRecord,
+                            async () => StaleLatest.From(await Api.GetAsync(CurrentRecord.Id), CategoryDtoMapper.ToModel),
+                            dirtyTracker.Rebase, FieldLabels) is { } merged)
+                    {
+                        CurrentRecord = merged;
+                    }
+
+                    return false;
+                }
+
                 ViewNotification.Error(NotificationService, actionResult.Message);
                 await LoadFormOptionsAsync(); // 失敗可能是選的團隊剛被停用：讓下拉換成最新的選項
 
                 return false;
             }
 
-            ViewNotification.Warning(NotificationService, isNewRecordMode ? "新增成功" : "修改成功");
-
-            if (isNewRecordMode)
-            {
-                _ = MessageService.SuccessAsync("新增成功");
-            }
-
-            await ReloadAsync();
+            ViewNotification.Success(NotificationService, isNewRecordMode ? "新增成功" : "修改成功");
             dirtyTracker.Clear();
+
+            // 存檔成功直接關窗，結果由右下角提示卡告知；清單在背景重讀（失敗時 ReloadAsync 自己會顯示錯誤），讀回來後剛存的那一列淡綠（0.10.62 起）。
+            _ = ReloadAsync();
+            _ = saveFeedback.HighlightAsync(savedId, () => InvokeAsync(StateHasChanged));
 
             return true;
         }
@@ -574,6 +734,14 @@ namespace MyProject.Web.Client.Views.Categories
         private async Task OnModalCancelHandleAsync(MouseEventArgs args)
         {
             modalVisible = true;
+            if (formLoad.IsLoading)
+            {
+                // 讀取中關窗：還沒有任何輸入，不必問；之後回來的資料丟掉（0.10.60 起）。
+                formLoad.Cancel();
+                modalVisible = false;
+                return;
+            }
+
             modalVisible = await FormModalFlow.ConfirmCloseAsync(ModalService, dirtyTracker.IsDirty(CurrentRecord));
 
             if (modalVisible == false)
@@ -581,6 +749,13 @@ namespace MyProject.Web.Client.Views.Categories
                 dirtyTracker.Clear();
                 Logger.LogDebug("Category modal cancelled.");
             }
+        }
+
+        /// <summary>換頁前使用者選了「放棄變更」（UnsavedChangesGuard，0.10.68 起）：關窗、清掉快照。</summary>
+        private void DiscardForNavigation()
+        {
+            modalVisible = false;
+            dirtyTracker.Clear();
         }
 
         public void OnEditContestChanged(EditContext context)

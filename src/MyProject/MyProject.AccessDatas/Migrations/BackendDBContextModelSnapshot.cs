@@ -599,6 +599,33 @@ partial class BackendDBContextModelSnapshot : ModelSnapshot
                 b.ToTable("ExceptionLog");
             });
 
+        modelBuilder.Entity("MyProject.AccessDatas.Models.HostRunLog", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("MachineName")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("ProcessId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("StartedAtUtc")
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("StoppedAtUtc")
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("StartedAtUtc");
+
+                b.ToTable("HostRunLog");
+            });
+
         modelBuilder.Entity("MyProject.AccessDatas.Models.JobRun", b =>
             {
                 b.Property<int>("Id")
