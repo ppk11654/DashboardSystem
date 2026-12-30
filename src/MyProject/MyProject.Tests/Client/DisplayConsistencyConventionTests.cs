@@ -51,7 +51,7 @@ public sealed class DisplayConsistencyConventionTests
     [Fact]
     public void Lists_ShouldUseTheSharedPageSize()
     {
-        Assert.True(MagicObjectHelper.PageSize > 0);
+        Assert.Equal(10, MagicObjectHelper.PageSize);
 
         var problems = UiSources()
             .SelectMany(x => Regex.Matches(x.Text, @"PageSize=""\d+""|const int PageSize\s*=\s*\d+")

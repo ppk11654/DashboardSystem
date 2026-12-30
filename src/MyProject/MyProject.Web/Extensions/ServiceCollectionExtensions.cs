@@ -309,7 +309,7 @@ public static partial class ServiceCollectionExtensions
 
         services.AddHttpContextAccessor();
         services.AddScoped<IRecordAccessScopeProvider, RecordAccessScopeProvider>();
-
+        //客製整合呼叫點
         AddCustomApplicationServices(services);
 
         return services;

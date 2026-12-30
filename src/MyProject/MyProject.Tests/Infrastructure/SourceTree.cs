@@ -2,7 +2,7 @@ namespace MyProject.Tests;
 
 /// <summary>
 /// 測試讀取原始碼、設定檔、文件與腳本時唯一的路徑來源（0.10.0 起）。
-/// 從測試執行目錄往上找到含 <c>src/MyProject</c> 方案檔的 repo 根目錄，其餘路徑都由它推導。
+/// 從測試執行目錄往上找到含 <c>src/MyProject/MyProject.slnx</c> 的 repo 根目錄，其餘路徑都由它推導。
 /// ⚠️ 不要在個別測試檔自己往上找目錄（<see cref="SourceTreeConventionTests"/> 守門）：
 /// WASM 遷移會把畫面搬到 <see cref="Client"/>，路徑的變動只該改這一處。
 /// </summary>
@@ -84,8 +84,7 @@ internal static class SourceTree
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
         {
-            var sourceRoot = Path.Combine(dir.FullName, "src", "MyProject");
-            if (Directory.Exists(sourceRoot) && Directory.EnumerateFiles(sourceRoot, "*.slnx", SearchOption.TopDirectoryOnly).Any())
+            if (File.Exists(Path.Combine(dir.FullName, "src", "MyProject", "MyProject.slnx")))
             {
                 return dir.FullName;
             }
@@ -93,6 +92,6 @@ internal static class SourceTree
             dir = dir.Parent;
         }
 
-        throw new DirectoryNotFoundException($"從 {AppContext.BaseDirectory} 往上找不到含 src/MyProject 方案檔的 repo 根目錄。");
+        throw new DirectoryNotFoundException($"從 {AppContext.BaseDirectory} 往上找不到含 src/MyProject/MyProject.slnx 的 repo 根目錄。");
     }
 }
