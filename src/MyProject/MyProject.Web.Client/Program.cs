@@ -102,8 +102,7 @@ public static class ClientProgram
         builder.Services.AddScoped<AdminAssistantApi>();
         // 系統巡檢報告（0.10.39 起）。
         builder.Services.AddScoped<SystemReportApi>();
-        builder.Services.AddScoped<ProjectMonitorApi>();
-        builder.Services.AddScoped<ProjectSetupApi>();
+        builder.Services.AddProjectClientCustomizations();
         builder.Services.AddAntDesign();
 
         // AntDesign 的繁體中文語系（與 Server 版相同的補充翻譯）。

@@ -38,12 +38,19 @@
 
 在 `/project-monitor` 增加「專案監控設定」入口，並將 `/project-setup` 登記在「專案管理」選單，另由 `/project-monitor` 提供直接入口。頁面與 API 均只供管理員使用；不新增獨立角色權限鍵。
 
+### Keep downstream customizations in per-project directories
+
+專案監控與專案設定橫跨 WASM 前端、Web API、Business、DTO 與資料庫模型，不拆成單一獨立專案。客製程式按既有分層放入各專案根目錄下的 `Customizations/<功能>/`，例如 `MyProject.Web.Client/Customizations/ProjectMonitor/`、`MyProject.Web/Customizations/ProjectMonitor/`、`MyProject.Business/Customizations/ProjectSetup/`；需要時，DTO、模型與資料庫實體也各放在對應專案的客製目錄。Web 專案仍負責伺服器端 DI 註冊，前端仍只參考允許的共用專案。
+
+SyncBackPro 將來源與目標中各 `MyProject.*\\Customizations\\` 目錄列為排除項目，避免範本同步覆蓋下游客製程式。現有功能檔案若仍在一般 `Pages`、`Views`、`Services` 等路徑，單加排除規則不會保護它們；啟用這套同步規則前，需先將客製檔案整理到對應客製目錄。資料模型由 `BackendDBContext.OnModelCreatingPartial` 掛入；ProjectSetup 的 Entity、Migration 與完整 `BackendDBContextModelSnapshot` 均放在 `MyProject.AccessDatas/Customizations/ProjectSetup/`。Web DI 由共用 `ServiceCollectionExtensions.AddApplicationServices` 呼叫 partial method，實作留在 `MyProject.Web/Customizations/ProjectSetup/`；WASM 由 `ClientProgram` 呼叫 `AddProjectClientCustomizations`，註冊實作留在前端客製目錄。同步後應執行客製整合測試，確認共用呼叫點仍在；這些呼叫點在一般路徑，若被同步覆蓋，需依客製測試結果恢復呼叫。這項目錄安排不改變程式的分層依賴方向。
+
 ## Implementation Contract
 
 - **使用者行為：**管理員開啟「專案監控設定」可新增、檢視、修改與刪除目標；儲存成功後重新載入可見更新。專案監控總覽提供連結進入設定。非管理員不能載入管理頁或呼叫 CRUD API。
 - **資料形狀：**每筆設定包含 `Env`、`Name`、`Client`、`Url`、`Server`、`Db`、`DbType`；表單與 API 不接受資料庫帳密。部署遷移時建立持久化資料並帶入原有八筆設定，之後 CRUD 讀寫該資料。
 - **驗證與失敗：**必填監控識別／端點欄位及 URL 格式錯誤時不得寫入，API 依既有驗證慣例回傳 `ApiResult<T>` 錯誤；儲存失敗時 UI 不顯示成功。刪除確認後該目標不再出現在總覽或後續偵測結果。
 - **偵測：**網站與資料庫即時偵測沿用現有 `ProjectMonitorService` 判定與逾時；設定異動會影響下一次偵測。共用伺服器摘要只統計目前有效設定。
+- **客製程式位置：**跨層功能依層放在各 `MyProject.*\\Customizations\\<功能>\\` 目錄，不新增單一客製 `.csproj`；SyncBackPro 排除這些目錄。現有檔案位置的搬移與相關專案調整須在實作工作中完成，不能只新增排除規則。資料庫模型快照及主程式組合等共用檔案是同步整合點，需另行處理下游修改的保留方式。
 - **驗收：**測試涵蓋 CRUD 授權、欄位驗證、資料持久化、八筆預設資料遷移、偵測服務讀取最新設定、刪除後清單／偵測移除與監控頁導覽；`spectra analyze`、`spectra validate` 及本機品質閘門通過。管理員完成實際頁面 CRUD 與重新整理驗收。
 - **範圍內：**專案監控設定資料、管理 API／頁面、監控讀取整合、遷移、導航、權限及隨頁面要求的文件。
 - **範圍外：**新增認證探測、密碼保存、排程管理、非管理員 CRUD、SQL query 偵測與外部監控整合。

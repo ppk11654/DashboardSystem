@@ -129,11 +129,22 @@ dotnet new install D:\Projects-Git\NET10-Blazor-Starter\ --force
    * **來源（Source）**：`D:\Projects-Git\NET10-Blazor-Starter\src\MyProject\`
    * **目標（Destination）**：`D:\Projects-Git\ExampleSystem\src\MyProject\`
 
+   客製功能跨越多個既有專案時，仍依原有分層放置，不另外建立一個跨層客製專案。客製程式放在所屬專案根目錄下的 `Customizations\<功能>\`，例如：
+
+   * 前端頁面、檢視與 API 呼叫端：`MyProject.Web.Client\Customizations\<功能>\`
+   * Controller、伺服器端服務與 DI：`MyProject.Web\Customizations\<功能>\`
+   * Business 資料服務：`MyProject.Business\Customizations\<功能>\`
+   * DTO、模型、資料庫實體與客製測試：分別放在 `MyProject.Dtos\Customizations\<功能>\`、`MyProject.Models\Customizations\<功能>\`、`MyProject.AccessDatas\Customizations\<功能>\`、`MyProject.Tests\Customizations\<功能>\`
+
+   只在該功能確實需要的專案建立目錄。WASM 前端仍只能參考 Dtos、Models、Share；資料庫實體、資料存取與伺服器設定不得移入前端專案。若目前客製檔案還在一般 `Pages`、`Views` 或 `Services` 路徑，需先移入所屬客製目錄並完成參考調整，SyncBackPro 的排除規則才會保護它們。本專案的資料模型由 `BackendDBContext.OnModelCreatingPartial` 掛入；ProjectSetup Entity、Migration 與 `BackendDBContextModelSnapshot` 放在 AccessDatas 的客製目錄。Web DI 的共用呼叫點是 `ServiceCollectionExtensions.AddApplicationServices` 中的 partial method；WASM 的共用呼叫點是 `ClientProgram` 的 `AddProjectClientCustomizations()`。兩邊的註冊實作都在客製目錄。範本同步若覆蓋共用呼叫點，執行客製整合測試會失敗，需依測試恢復呼叫。
+
 2. **必須設定的排除清單（Filters / Exclude）**：
-   為避免覆蓋下游專案的方案檔、環境設定與業務模組，請在 SyncBackPro 排除以下項目：
+   為避免覆蓋下游專案的方案檔、環境設定與客製功能，請在 SyncBackPro 排除以下項目：
    * 編譯與版控暫存：`\.git\`, `\.vs\`, `\bin\`, `\obj\`, `\TestResults\`
    * 方案定義檔：`*.slnx`（保留下游專案自己的方案名稱）
-   * 環境與業務專屬內容：`appsettings*.json`，以及下游自行新增的業務資料夾（例如 `\Features\`、`\Modules\`）
+   * 環境設定：`appsettings*.json`
+   * 各專案的客製程式與測試目錄：`\MyProject.Web.Client\Customizations\`、`\MyProject.Web\Customizations\`、`\MyProject.Business\Customizations\`、`\MyProject.Dtos\Customizations\`、`\MyProject.Models\Customizations\`、`\MyProject.AccessDatas\Customizations\`、`\MyProject.Tests\Customizations\`
+   * 其他下游自行新增的業務資料夾（例如 `\Features\`、`\Modules\`）
 
 3. **執行同步與驗證**：
    * 在 SyncBackPro 點擊 **模擬執行（Simulate）** 確認預計覆蓋的檔案清單無誤後，點擊 **執行（Run）**。

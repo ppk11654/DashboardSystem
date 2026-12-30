@@ -32,6 +32,9 @@ public sealed class ProjectSetupViewTests : ComponentTestBase
         var http = new HttpClient(handler) { BaseAddress = new Uri("https://localhost/") };
         Services.AddSingleton(sp => new ClientSession(http, new TokenStore(sp.GetRequiredService<IJSRuntime>()), sp.GetRequiredService<NavigationManager>(), NullLogger<ClientSession>.Instance));
         Services.AddSingleton(sp => new ApiClient(http, sp.GetRequiredService<ClientSession>(), sp.GetRequiredService<NavigationManager>(), NullLogger<ApiClient>.Instance));
+        Services.AddSingleton<ServerReachability>();
+        Services.AddScoped<ListQueryNavigator>();
+        Services.AddScoped<UnsavedChanges>();
         Services.AddSingleton<ProjectSetupApi>();
         Services.AddSingleton<ClientErrorCapture>();
         Services.AddSingleton<IAuditHistorySource, ApiAuditHistorySource>();
