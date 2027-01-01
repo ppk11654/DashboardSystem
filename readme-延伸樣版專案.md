@@ -1,4 +1,4 @@
-﻿# 📖 範本架構與三層同步更新指南
+# 📖 範本架構與三層同步更新指南
 
 本專案（`NET10-Blazor-Starter`）採用 **「上游開源樣板 → 本機/GitHub 客製範本 → 下游衍生專案」** 的三層架構。
 
@@ -145,7 +145,7 @@ dotnet new install D:\Projects-Git\NET10-Blazor-Starter\ --force
    * 環境設定：`appsettings*.json`
    * 各專案的客製程式與測試目錄：`\MyProject.Web.Client\Customizations\`、`\MyProject.Web\Customizations\`、`\MyProject.Business\Customizations\`、`\MyProject.Dtos\Customizations\`、`\MyProject.Models\Customizations\`、`\MyProject.AccessDatas\Customizations\`、`\MyProject.Tests\Customizations\`
    * 其他下游自行新增的業務資料夾（例如 `\Features\`、`\Modules\`）
-
+   * **排除說明**：上述 `Customizations\` 目錄為各專案的客製化程式碼存放處，同步時必須排除以保護下游專案的客製功能不被範本覆蓋。此外，**目前開啟編輯中的特殊檔案**（例如本說明文件、正在修改的設定檔等）也應排除同步，避免編輯中狀態衝突或遺失未存檔變更。
 3. **執行同步與驗證**：
    * 在 SyncBackPro 點擊 **模擬執行（Simulate）** 確認預計覆蓋的檔案清單無誤後，點擊 **執行（Run）**。
    * 切換至 `D:\Projects-Git\ExampleSystem\` 執行測試與編譯：
@@ -202,3 +202,5 @@ dotnet new install D:\Projects-Git\NET10-Blazor-Starter\ --force
 ---
 
 *本檔遵循專案文件編碼規範：所有 `.md` 檔案必須使用 UTF-8 **含 BOM** 編碼，違規將由 `scripts/Test-DocsEncoding.ps1` 檢出。*
+
+

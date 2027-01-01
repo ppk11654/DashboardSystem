@@ -102,10 +102,6 @@ public class MagicObjectHelper
     public const string 角色_分類清單 = "分類清單";
     public const string 角色_團隊清單 = "團隊清單";
 
-    /// <inheritdoc cref="角色_系統管理"/>
-    public const string 角色_專案監控設定 = "專案監控設定";
-    public const string 角色_登出 = "登出";
-
     /// <summary>
     /// 監控與診斷群組（0.9.113 前名為「統計與分析」）。刻意不列入 <c>RolePermissionService.GetRoleListPermissionAllName()</c>：
     /// 不種 Permission 資料列、角色矩陣不顯示、任何角色都無法被授予；
@@ -127,8 +123,6 @@ public class MagicObjectHelper
 
     /// <inheritdoc cref="角色_監控與診斷"/>
     public const string 角色_日誌等級設定 = "日誌等級設定";
-    /// <inheritdoc cref="角色_監控與診斷"/>
-    public const string 角色_專案監控儀表板 = "專案監控儀表板";
 
     /// <summary>「AI 管理」子群組（0.9.113 起）的管理員專屬頁面；不授予任何角色的機制同 <see cref="角色_監控與診斷"/>。</summary>
     public const string 角色_Token用量 = "Token 用量";
@@ -151,5 +145,10 @@ public class MagicObjectHelper
     #region 認證與授權
     public const string 你沒有權限存取此頁面 = "你沒有權限存取此頁面";
 
+    #endregion
+
+    #region Customizations
+    public const string 角色_專案監控設定 = "專案監控設定";
+    public const string 角色_專案監控儀表板 = "專案監控儀表板";
     #endregion
 }

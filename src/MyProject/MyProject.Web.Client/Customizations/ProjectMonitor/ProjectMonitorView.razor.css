@@ -255,15 +255,7 @@
 
 .project-monitor-legend {
     flex-wrap: wrap;
-    gap: 8px 14px;
-    color: var(--app-muted);
-    font-size: 0.75rem;
-}
-
-.project-monitor-legend span {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
+    gap: 8px;
 }
 
 .project-monitor-environment {
@@ -411,17 +403,46 @@
     flex: 0 0 auto;
     flex-direction: column;
     align-items: flex-end;
-    color: var(--app-ok);
-    font-size: 0.75rem;
-    font-weight: 700;
+    gap: 2px;
     white-space: nowrap;
 }
 
-.project-monitor-status.is-bad {
+.project-monitor-status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border: 1px solid var(--app-ok-line);
+    border-radius: var(--app-radius-pill);
+    color: var(--app-text);
+    background: var(--app-ok-bg);
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+.project-monitor-status-badge .material-icons {
+    color: var(--app-ok);
+    font-size: 0.875rem;
+}
+
+.project-monitor-status-badge.is-bad {
+    border-color: var(--app-danger-bg);
+    color: var(--app-danger);
+    background: var(--app-danger-bg);
+}
+
+.project-monitor-status-badge.is-bad .material-icons {
     color: var(--app-danger);
 }
 
-.project-monitor-status.is-unknown {
+.project-monitor-status-badge.is-unknown {
+    border-color: var(--app-off-line);
+    background: var(--app-off-bg);
+}
+
+.project-monitor-status-badge.is-unknown .material-icons {
     color: var(--app-off);
 }
 

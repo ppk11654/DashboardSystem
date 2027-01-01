@@ -4,8 +4,9 @@ using MyProject.Web.ProjectMonitor;
 
 namespace MyProject.Web.Extensions;
 
+#region Customizations
 public static partial class ServiceCollectionExtensions
-{
+{    
     static partial void AddCustomApplicationServices(IServiceCollection services)
     {
         services.AddHttpClient("ProjectMonitor", client => client.Timeout = TimeSpan.FromSeconds(10));
@@ -15,3 +16,4 @@ public static partial class ServiceCollectionExtensions
         services.AddScoped<IProjectSetupMonitorReader>(sp => sp.GetRequiredService<ProjectSetupService>());
     }
 }
+#endregion

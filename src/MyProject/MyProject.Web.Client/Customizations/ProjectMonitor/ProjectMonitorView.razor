@@ -102,9 +102,9 @@ else
                 <input id="project-monitor-search" type="search" value="@searchTerm" @oninput="OnSearchInput" placeholder="搜尋專案、網站／API、資料庫…" />
             </label>
             <div class="project-monitor-legend" aria-label="狀態圖例">
-                <span><span class="project-monitor-dot is-ok"></span>正常</span>
-                <span><span class="project-monitor-dot is-bad"></span>異常</span>
-                <span><span class="project-monitor-dot is-unknown"></span>未設定</span>
+                @StatusBadge(true)
+                @StatusBadge(false)
+                @StatusBadge(null)
             </div>
         </div>
 
@@ -142,8 +142,8 @@ else
                                             <a href="@item.Url" target="_blank" rel="noopener noreferrer" title="@item.Url">@DisplayAddress(item.Url)</a>
                                         }
                                         </div>
-                                        <span class="project-monitor-status @(item.WebIsNormal ? "is-ok" : "is-bad") project-monitor-website-status">
-                                            <span>@(item.WebIsNormal ? "● 正常" : "● 異常")</span>
+                                        <span class="project-monitor-status project-monitor-website-status">
+                                            @StatusBadge(item.WebIsNormal)
                                             <small>@(item.WebStatusCode is null ? "無 HTTP 回應" : $"HTTP {item.WebStatusCode}") · @item.WebResponseTimeMs ms</small>
                                             @if (!string.IsNullOrWhiteSpace(item.WebErrorMessage))
                                             {
@@ -158,13 +158,13 @@ else
                                     @if (item.DbIsConfigured)
                                     {
                                     <div class="project-monitor-row">
-                                        <span class="project-monitor-row-icon material-icons" aria-hidden="true">database</span>
+                                        <span class="project-monitor-row-icon material-icons" aria-hidden="true">storage</span>
                                         <div class="project-monitor-row-main">
                                             <strong>資料庫 · @item.DbType</strong>
                                             <span><code>@item.Db</code> <small>＠ @item.Server</small></span>
                                         </div>
-                                        <span class="project-monitor-status @(item.DbIsNormal ? "is-ok" : "is-bad") project-monitor-database-status">
-                                            <span>@(item.DbIsNormal ? "● 正常" : "● 異常")</span>
+                                        <span class="project-monitor-status project-monitor-database-status">
+                                            @StatusBadge(item.DbIsNormal)
                                             <small>@item.DbResponseTimeMs ms</small>
                                         </span>
                                     </div>
@@ -175,8 +175,8 @@ else
                                             <strong>排程</strong>
                                             <span class="project-monitor-muted">預留 — 待補排程清單</span>
                                         </div>
-                                        <span class="project-monitor-status is-unknown project-monitor-schedule">
-                                            <span>● 未設定</span>
+                                        <span class="project-monitor-status project-monitor-schedule">
+                                            @StatusBadge(null)
                                             <small>之後補上</small>
                                         </span>
                                     </div>
@@ -262,6 +262,20 @@ else
         {
             isDetecting = false;
         }
+    }
+
+    private static RenderFragment StatusBadge(bool? isNormal)
+    {
+        var (statusClass, icon, label) = isNormal switch
+        {
+            true => ("is-ok", "check_circle", "正常"),
+            false => ("is-bad", "error", "異常"),
+            null => ("is-unknown", "remove_circle", "未設定"),
+        };
+
+        return @<span class="project-monitor-status-badge @statusClass">
+            <span class="material-icons" aria-hidden="true">@icon</span>@label
+        </span>;
     }
 
     private void SelectEnvironment(string environment) => selectedEnvironment = environment;

@@ -22,6 +22,9 @@ public sealed class SidebarMenuService
         [1] = MagicObjectHelper.角色_首頁,
         [2] = MagicObjectHelper.角色_專案管理,
         [21] = MagicObjectHelper.角色_專案項目,
+        //Customizations
+        [22] = MagicObjectHelper.角色_專案監控儀表板,
+        [23] = MagicObjectHelper.角色_專案監控設定,
         // 系統管理群組與其下五個子群組（帳號與權限、監控與診斷、AI 管理、系統設定與維運、管理助理）的權限鍵，刻意不列入
         // RolePermissionService.GetRoleListPermissionAllName()，因此不會種出 Permission 資料列、
         // 任何角色都無法被授予，只有管理員短路能通過。詳見 MagicObjectHelper。
@@ -37,8 +40,7 @@ public sealed class SidebarMenuService
         [63] = MagicObjectHelper.角色_日誌等級設定,
         [33] = MagicObjectHelper.角色_系統例外紀錄,
         [62] = MagicObjectHelper.角色_資料庫用量,
-        [69] = MagicObjectHelper.角色_寄信紀錄,
-        [71] = MagicObjectHelper.角色_專案監控儀表板,
+        [69] = MagicObjectHelper.角色_寄信紀錄,  
         [7] = MagicObjectHelper.角色_AI管理,
         [39] = MagicObjectHelper.角色_AI提示詞,
         [66] = MagicObjectHelper.角色_AI對話紀錄,
@@ -54,9 +56,7 @@ public sealed class SidebarMenuService
         [101] = MagicObjectHelper.角色_系統管理助理,
         [5] = MagicObjectHelper.角色_資料定義,
         [51] = MagicObjectHelper.角色_分類清單,
-        [52] = MagicObjectHelper.角色_團隊清單,
-        [102] = MagicObjectHelper.角色_專案監控設定,
-        [4] = MagicObjectHelper.角色_登出,
+        [52] = MagicObjectHelper.角色_團隊清單,       
     };
 
     private readonly IWebHostEnvironment environment;

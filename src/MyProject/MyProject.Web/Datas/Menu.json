@@ -17,13 +17,13 @@
         "url": "/projects"
       },
       {
-        "id": 71,
+        "id": 22,
         "name": "專案監控儀表板",
         "icon": "monitor_heart",
         "url": "/project-monitor"
       },
       {
-        "id": 102,
+        "id": 23,
         "name": "專案監控設定",
         "icon": "settings",
         "url": "/project-setup"
