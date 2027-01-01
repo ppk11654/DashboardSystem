@@ -146,6 +146,13 @@ dotnet new install D:\Projects-Git\NET10-Blazor-Starter\ --force
    * 各專案的客製程式與測試目錄：`\MyProject.Web.Client\Customizations\`、`\MyProject.Web\Customizations\`、`\MyProject.Business\Customizations\`、`\MyProject.Dtos\Customizations\`、`\MyProject.Models\Customizations\`、`\MyProject.AccessDatas\Customizations\`、`\MyProject.Tests\Customizations\`
    * 其他下游自行新增的業務資料夾（例如 `\Features\`、`\Modules\`）
    * **排除說明**：上述 `Customizations\` 目錄為各專案的客製化程式碼存放處，同步時必須排除以保護下游專案的客製功能不被範本覆蓋。此外，**目前開啟編輯中的特殊檔案**（例如本說明文件、正在修改的設定檔等）也應排除同步，避免編輯中狀態衝突或遺失未存檔變更。
+   選單 : D:\Projects-Git\DashboardSystem\src\MyProject\MyProject.Web\Datas\Menu.json
+   選單 : D:\Projects-Git\DashboardSystem\src\MyProject\MyProject.Web\Shell\SidebarMenuService.cs
+   神奇字串 : D:\Projects-Git\DashboardSystem\src\MyProject\MyProject.Share\Helpers\MagicObjectHelper.cs
+   相依性注入 : D:\Projects-Git\DashboardSystem\src\MyProject\MyProject.Web\Extensions\ServiceCollectionExtensions.cs
+   稽核動作代碼 : D:\Projects-Git\DashboardSystem\src\MyProject\MyProject.Business\Helpers\AuditActions.cs
+
+
 3. **執行同步與驗證**：
    * 在 SyncBackPro 點擊 **模擬執行（Simulate）** 確認預計覆蓋的檔案清單無誤後，點擊 **執行（Run）**。
    * 切換至 `D:\Projects-Git\ExampleSystem\` 執行測試與編譯：
@@ -202,5 +209,8 @@ dotnet new install D:\Projects-Git\NET10-Blazor-Starter\ --force
 ---
 
 *本檔遵循專案文件編碼規範：所有 `.md` 檔案必須使用 UTF-8 **含 BOM** 編碼，違規將由 `scripts/Test-DocsEncoding.ps1` 檢出。*
+
+
+
 
 
